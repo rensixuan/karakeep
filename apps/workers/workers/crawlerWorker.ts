@@ -848,7 +848,7 @@ const crawlAndParseUrl = traced(
     const meta = resolveMetadata(
       renderMeta,
       probeMetadata,
-      renderBlocked || renderRedirectedToRoot,
+      !contentProvidedByAdapter && (renderBlocked || renderRedirectedToRoot),
       { discardRender: discardBlockedContent },
     );
     const finalReaderViewAssessment = discardBlockedContent

@@ -187,6 +187,7 @@ const serverConfigSchema = allEnv.transform((val, ctx) => {
             }
           : null,
       preflightUserAgent: val.CRAWLER_PREFLIGHT_USER_AGENT,
+      xFxTwitterApiUrl: val.CRAWLER_X_FXTWITTER_API_URL,
     },
     sandbox: {
       serverEnabled: val.SANDBOX_REMOTE_SERVER_ENABLED,

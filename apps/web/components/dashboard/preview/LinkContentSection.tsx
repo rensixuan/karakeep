@@ -106,9 +106,23 @@ function PDFSection({ link }: { link: ZBookmarkedLink }) {
   );
 }
 
-/** Which view of a link is showing. Also read by the details panel beside it. */
-export function useLinkSection(bookmark: ZBookmark) {
-  const availableRenderers = contentRendererRegistry.getRenderers(bookmark);
+/** Whether an X/Twitter link bookmark has crawled reader content available. */
+export function getDefaultLinkSection(
+  bookmark: ZBookmark,
+  availableRenderers: { id: string }[],
+): string {
+  if (
+    availableRenderers[0]?.id === "x" &&
+    bookmark.content.type === BookmarkTypes.LINK &&
+    bookmark.content.crawlStatus === "success" &&
+    bookmark.content.readerViewStatus !== "unavailable" &&
+    (bookmark.content.readerViewStatus != null ||
+      !!bookmark.content.contentAssetId ||
+      Boolean(bookmark.content.htmlContent?.trim()))
+  ) {
+    return "cached";
+  }
+
   let defaultSection = availableRenderers[0]?.id ?? "cached";
   if (
     availableRenderers.length === 0 &&
@@ -120,6 +134,13 @@ export function useLinkSection(bookmark: ZBookmark) {
       defaultSection = "overview";
     }
   }
+  return defaultSection;
+}
+
+/** Which view of a link is showing. Also read by the details panel beside it. */
+export function useLinkSection(bookmark: ZBookmark) {
+  const availableRenderers = contentRendererRegistry.getRenderers(bookmark);
+  const defaultSection = getDefaultLinkSection(bookmark, availableRenderers);
   const [section, setSection] = useQueryState("section", {
     defaultValue: defaultSection,
   });

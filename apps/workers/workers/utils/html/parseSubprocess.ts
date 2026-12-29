@@ -92,6 +92,9 @@ export async function runParseSubprocess(
             CRAWLER_HTTP_PROXY: runProxy.httpProxy,
             CRAWLER_HTTPS_PROXY: runProxy.httpsProxy,
             CRAWLER_NO_PROXY: runProxy.noProxy?.join(","),
+            CRAWLER_X_FXTWITTER_API_URL: opts?.metadataOnly
+              ? undefined
+              : serverConfig.crawler.xFxTwitterApiUrl,
           }),
         })(cmd, args);
 

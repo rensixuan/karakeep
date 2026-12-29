@@ -68,6 +68,7 @@ import { downloadBanner } from "./banner";
 import { decodeHtml } from "./decodeHtml";
 import { isLikelyChallengePage } from "../utils/html/interstitials";
 import { runParseSubprocess } from "../utils/html/parseSubprocess";
+import { extractXStatusId } from "../utils/html/sites/x/url";
 import { installRedirectGuard } from "../utils/redirectGuard";
 import { subprocessEnv } from "../utils/subprocessEnv";
 import { CAPTURED_ASSETS, span, traced } from "./common";
@@ -149,9 +150,13 @@ export async function parsePage(
   ) {
     return null;
   }
+  const parseUrl =
+    !extractXStatusId(page.url) && extractXStatusId(ctx.url)
+      ? ctx.url
+      : page.url;
   const parsed = await runParseSubprocess(
     page.htmlContent,
-    page.url,
+    parseUrl,
     jobId,
     abortSignal,
     runProxy,

@@ -545,6 +545,31 @@ export const allEnv = z.object({
     z.string().optional(),
     "The `User-Agent` header to send on the crawler's preflight request (the plain HTTP request that determines a link's content type and extracts early preview metadata before the full crawl). If not set, no `User-Agent` header is sent.",
   ),
+  CRAWLER_X_FXTWITTER_API_URL: crawler(
+    z
+      .string()
+      .refine(
+        (v) => {
+          const trimmed = v.trim();
+          if (!trimmed) {
+            return true;
+          }
+          try {
+            const parsed = new URL(trimmed);
+            return parsed.protocol === "http:" || parsed.protocol === "https:";
+          } catch {
+            return false;
+          }
+        },
+        { message: "must be an http(s) URL or empty" },
+      )
+      .optional()
+      .transform((v) => {
+        const trimmed = v?.trim();
+        return trimmed ? trimmed.replace(/\/+$/, "") : undefined;
+      }),
+    "Optional FxTwitter/FxEmbed API base URL (e.g., `https://api.fxtwitter.com`) used to fetch X/Twitter posts, threads, quotes, and X Articles without browser login. Leave unset or empty to disable and fall back to browser extraction.",
+  ),
   CRAWLER_PARSE_TIMEOUT_SEC: crawler(
     z.coerce.number().default(60),
     "How long to wait for the HTML parsing subprocess (metadata extraction + readable-content extraction) to finish before timing out.",
