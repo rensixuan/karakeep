@@ -229,7 +229,13 @@ const fxBaseStatusSchema = z
     replying_to: z
       .union([
         z.string(),
-        z.object({ screen_name: z.string().optional() }).passthrough(),
+        z
+          .object({
+            screen_name: z.string().optional(),
+            status: z.string().optional(),
+            post: z.string().optional(),
+          })
+          .passthrough(),
       ])
       .nullish(),
   })
@@ -246,6 +252,7 @@ export const fxApiResponseSchema = z
     status: fxStatusSchema.nullish(),
     tweet: fxStatusSchema.nullish(),
     thread: z.array(fxStatusSchema).nullish(),
+    replies: z.array(fxStatusSchema).nullish(),
   })
   .passthrough();
 
@@ -420,6 +427,34 @@ function truncateText(text: string, maxLength: number): string {
     .trimEnd()}…`;
 }
 
+/**
+ * Guards against upstream FxTwitter facet index misalignment (for example,
+ * a truncated-post `media` facet whose indices land inside full Note Tweet prose).
+ */
+function isFacetSliceConsistent(rawSlice: string, facet: FxFacet): boolean {
+  const kind = facet.type?.toLowerCase();
+  const trimmed = rawSlice.trim();
+  if (kind === "media") {
+    return (
+      /^https?:\/\//i.test(trimmed) ||
+      (Boolean(facet.original) && trimmed === facet.original?.trim())
+    );
+  }
+  if (kind === "url") {
+    return (
+      /^https?:\/\//i.test(trimmed) ||
+      (Boolean(facet.original) && trimmed === facet.original?.trim())
+    );
+  }
+  if (kind === "mention") {
+    return trimmed.startsWith("@");
+  }
+  if (kind === "hashtag") {
+    return trimmed.startsWith("#");
+  }
+  return true;
+}
+
 function getPlainStatusText(status: FxStatus): string {
   if (status.raw_text?.text) {
     const chars = Array.from(status.raw_text.text);
@@ -445,6 +480,10 @@ function getPlainStatusText(status: FxStatus): string {
       if (s < cursor) {
         continue;
       }
+      const rawSlice = chars.slice(s, e).join("");
+      if (!isFacetSliceConsistent(rawSlice, facet)) {
+        continue;
+      }
       if (s > cursor) {
         out += chars.slice(cursor, s).join("");
       }
@@ -452,12 +491,9 @@ function getPlainStatusText(status: FxStatus): string {
       if (kind === "media") {
         // Strip inline t.co media links from plain titles/descriptions.
       } else if (kind === "url") {
-        out +=
-          facet.display?.trim() ||
-          facet.replacement?.trim() ||
-          chars.slice(s, e).join("");
+        out += facet.display?.trim() || facet.replacement?.trim() || rawSlice;
       } else {
-        out += chars.slice(s, e).join("");
+        out += rawSlice;
       }
       cursor = e;
     }
@@ -473,37 +509,60 @@ export function getPrimaryStatus(payload: FxApiResponse): FxStatus | null {
   return payload.status ?? payload.tweet ?? payload.thread?.[0] ?? null;
 }
 
+function getReplyingToStatusId(status: FxStatus): string | null {
+  if (!status.replying_to || typeof status.replying_to === "string") {
+    return null;
+  }
+  return status.replying_to.status ?? status.replying_to.post ?? null;
+}
+
+function compareStatusesChronologically(a: FxStatus, b: FxStatus): number {
+  if (
+    typeof a.created_timestamp === "number" &&
+    typeof b.created_timestamp === "number" &&
+    a.created_timestamp !== b.created_timestamp
+  ) {
+    return a.created_timestamp - b.created_timestamp;
+  }
+  if (a.id && b.id && /^\d+$/.test(a.id) && /^\d+$/.test(b.id)) {
+    const diff = BigInt(a.id) - BigInt(b.id);
+    return diff < 0n ? -1 : diff > 0n ? 1 : 0;
+  }
+  return 0;
+}
+
 /**
- * Selects the target post's continuous same-author thread when `/2/thread/{id}`
- * returned multiple entries. Always returns at least the primary status when
- * one is present.
+ * Selects the target post's continuous same-author thread:
+ * 1) ancestor/thread posts from `payload.thread`, plus
+ * 2) downstream author self-replies from `payload.replies` (when fetched via
+ *    `/2/conversation/{id}`), strictly following `replying_to.status` within
+ *    the author's own post chain so replies to other commenters are excluded.
  */
 export function collectThreadStatuses(payload: FxApiResponse): FxStatus[] {
   const primary = getPrimaryStatus(payload);
   if (!primary) {
     return [];
   }
-  const thread = payload.thread;
-  if (!thread || thread.length <= 1) {
-    return [primary];
-  }
 
   const authorId = primary.author?.id;
   const authorHandle = primary.author?.screen_name?.toLowerCase();
+  const isSameAuthor = (item: FxStatus) =>
+    Boolean(
+      (authorId && item.author?.id === authorId) ||
+      (authorHandle &&
+        item.author?.screen_name?.toLowerCase() === authorHandle) ||
+      (!authorId && !authorHandle),
+    );
+
   const seen = new Set<string>();
   const collected: FxStatus[] = [];
 
-  for (const item of thread) {
+  for (const item of payload.thread ?? []) {
     const itemId = item.id ?? "";
     if (itemId && seen.has(itemId)) {
       continue;
     }
-    const sameAuthor =
-      (authorId && item.author?.id === authorId) ||
-      (authorHandle &&
-        item.author?.screen_name?.toLowerCase() === authorHandle) ||
-      (!authorId && !authorHandle);
-    if (!sameAuthor) {
+    if (!isSameAuthor(item)) {
       continue;
     }
     if (itemId) {
@@ -512,8 +571,35 @@ export function collectThreadStatuses(payload: FxApiResponse): FxStatus[] {
     collected.push(item);
   }
 
-  if (primary.id && !seen.has(primary.id)) {
+  if (!primary.id || !seen.has(primary.id)) {
+    if (primary.id) {
+      seen.add(primary.id);
+    }
     collected.push(primary);
+  }
+
+  const authorReplies = (payload.replies ?? []).filter(isSameAuthor);
+  const appended: FxStatus[] = [];
+  let added = true;
+  while (added && authorReplies.length > 0) {
+    added = false;
+    for (const reply of authorReplies) {
+      const replyId = reply.id ?? "";
+      if (!replyId || seen.has(replyId)) {
+        continue;
+      }
+      const parentId = getReplyingToStatusId(reply);
+      if (parentId && seen.has(parentId)) {
+        seen.add(replyId);
+        appended.push(reply);
+        added = true;
+      }
+    }
+  }
+
+  if (appended.length > 0) {
+    appended.sort(compareStatusesChronologically);
+    collected.push(...appended);
   }
 
   return collected.length > 0 ? collected : [primary];
@@ -672,10 +758,13 @@ function renderTextWithFacets(
     if (s < cursor) {
       continue;
     }
+    const rawSlice = chars.slice(s, e).join("");
+    if (!isFacetSliceConsistent(rawSlice, facet)) {
+      continue;
+    }
     if (s > cursor) {
       out += escapeHtml(chars.slice(cursor, s).join(""));
     }
-    const rawSlice = chars.slice(s, e).join("");
     if (
       skipArticleSelfUrls &&
       facet.type?.toLowerCase() === "url" &&

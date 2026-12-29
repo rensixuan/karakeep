@@ -375,6 +375,99 @@ describe("FxTwitter renderer & metadata extraction", () => {
     expect(html).toContain("<pre><code>PRAGMA journal_mode=WAL;</code></pre>");
     expect(html).not.toContain("https://t.co/articleonly");
   });
+
+  it("ignores misaligned media/url facets that overlap normal prose in Note Tweets", () => {
+    const text =
+      "即使你合上电脑去睡觉，Agent 依然能自主编写代码、验证结果、修复问题并完成交付。";
+    const payload = fxApiResponseSchema.parse({
+      code: 200,
+      status: {
+        id: "400",
+        text,
+        raw_text: {
+          text,
+          display_text_range: [0, Array.from(text).length],
+          facets: [
+            {
+              type: "media",
+              indices: [17, 40],
+              original: "https://t.co/vIuAVWfNnk",
+            },
+          ],
+        },
+        author: { id: "u1", name: "Yoe", screen_name: "Yeeooc3" },
+      },
+    });
+
+    const meta = extractXMetadata(payload);
+    expect(meta?.description).toContain(
+      "Agent 依然能自主编写代码、验证结果、修复问题并完成交付。",
+    );
+    const html = renderXContentHtml(payload)!;
+    expect(html).toContain(
+      "<p>即使你合上电脑去睡觉，Agent 依然能自主编写代码、验证结果、修复问题并完成交付。</p>",
+    );
+  });
+
+  it("appends downstream author self-replies from /2/conversation while excluding replies to other users", () => {
+    const payload = fxApiResponseSchema.parse({
+      code: 200,
+      status: {
+        id: "1000",
+        text: "Main post introducing the project.",
+        created_timestamp: 1000,
+        author: { id: "u1", name: "Alice", screen_name: "alice" },
+      },
+      thread: [
+        {
+          id: "1000",
+          text: "Main post introducing the project.",
+          created_timestamp: 1000,
+          author: { id: "u1", name: "Alice", screen_name: "alice" },
+        },
+      ],
+      replies: [
+        {
+          id: "1002",
+          text: "Part 3: benchmark details.",
+          created_timestamp: 1020,
+          author: { id: "u1", name: "Alice", screen_name: "alice" },
+          replying_to: { screen_name: "alice", status: "1001" },
+        },
+        {
+          id: "1001",
+          text: "Repo link: https://github.com/example/repo",
+          created_timestamp: 1010,
+          author: { id: "u1", name: "Alice", screen_name: "alice" },
+          replying_to: { screen_name: "alice", status: "1000" },
+        },
+        {
+          id: "1005",
+          text: "@bob haha thanks!",
+          created_timestamp: 1030,
+          author: { id: "u1", name: "Alice", screen_name: "alice" },
+          replying_to: { screen_name: "bob", status: "1004" },
+        },
+        {
+          id: "1004",
+          text: "Nice post!",
+          created_timestamp: 1025,
+          author: { id: "u2", name: "Bob", screen_name: "bob" },
+          replying_to: { screen_name: "alice", status: "1000" },
+        },
+      ],
+    });
+
+    const html = renderXContentHtml(payload)!;
+    expect(html).toContain("Main post introducing the project.");
+    expect(html).toContain("Repo link: https://github.com/example/repo");
+    expect(html).toContain("Part 3: benchmark details.");
+    expect(html.indexOf("Repo link:")).toBeLessThan(
+      html.indexOf("Part 3: benchmark details."),
+    );
+    expect(html).not.toContain("haha thanks!");
+    expect(html).not.toContain("Nice post!");
+  });
 });
 
 describe("FxTwitter client integration & fallback", () => {
@@ -408,7 +501,7 @@ describe("FxTwitter client integration & fallback", () => {
     expect(fetchWithProxyMock).not.toHaveBeenCalled();
   });
 
-  it("shares one /2/thread/{id} request between metadata() and provideContent(), and prefers author avatar over login-wall og:image", async () => {
+  it("shares one /2/conversation/{id} request between metadata() and provideContent(), and prefers author avatar over login-wall og:image", async () => {
     process.env.CRAWLER_X_FXTWITTER_API_URL = "https://api.fxtwitter.com/";
     fetchWithProxyMock.mockResolvedValueOnce(
       makeJsonResponse({
@@ -448,7 +541,7 @@ describe("FxTwitter client integration & fallback", () => {
 
     expect(fetchWithProxyMock).toHaveBeenCalledTimes(1);
     expect(fetchWithProxyMock.mock.calls[0]?.[0]).toBe(
-      "https://api.fxtwitter.com/2/thread/555",
+      "https://api.fxtwitter.com/2/conversation/555",
     );
     expect(meta.title).toBe("Alice (@alice): Text-only post without media.");
     expect(meta.author).toBe("Alice (@alice)");
@@ -458,10 +551,11 @@ describe("FxTwitter client integration & fallback", () => {
     expect(content).toContain("<p>Text-only post without media.</p>");
   });
 
-  it("falls back from /2/thread/{id} to /2/status/{id} on 503", async () => {
+  it("falls back from /2/conversation/{id} to /2/thread/{id} and /2/status/{id} on errors", async () => {
     process.env.CRAWLER_X_FXTWITTER_API_URL = "https://api.fxtwitter.com";
     fetchWithProxyMock
       .mockResolvedValueOnce(makeJsonResponse({ code: 503 }, 503))
+      .mockResolvedValueOnce(makeJsonResponse({ code: 500 }, 500))
       .mockResolvedValueOnce(
         makeJsonResponse({
           code: 200,
@@ -474,20 +568,24 @@ describe("FxTwitter client integration & fallback", () => {
       );
 
     const content = await getXPostContent("https://x.com/alice/status/777");
-    expect(fetchWithProxyMock).toHaveBeenCalledTimes(2);
+    expect(fetchWithProxyMock).toHaveBeenCalledTimes(3);
     expect(fetchWithProxyMock.mock.calls[0]?.[0]).toBe(
-      "https://api.fxtwitter.com/2/thread/777",
+      "https://api.fxtwitter.com/2/conversation/777",
     );
     expect(fetchWithProxyMock.mock.calls[1]?.[0]).toBe(
+      "https://api.fxtwitter.com/2/thread/777",
+    );
+    expect(fetchWithProxyMock.mock.calls[2]?.[0]).toBe(
       "https://api.fxtwitter.com/2/status/777",
     );
     expect(content).toContain("<p>Fallback status succeeded.</p>");
   });
 
-  it("returns null gracefully when both endpoints fail", async () => {
+  it("returns null gracefully when all endpoints fail", async () => {
     process.env.CRAWLER_X_FXTWITTER_API_URL = "https://api.fxtwitter.com";
     fetchWithProxyMock
       .mockRejectedValueOnce(new Error("timeout"))
+      .mockResolvedValueOnce(makeJsonResponse({ code: 503 }, 503))
       .mockResolvedValueOnce(makeJsonResponse({ code: 404 }, 404));
 
     const content = await getXPostContent("https://x.com/alice/status/999");
