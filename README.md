@@ -18,6 +18,10 @@ This fork includes Chinese Reader translation and a self-contained deployment se
 see [在新机器部署定制 Karakeep](deploy/README.md) for automatic secret generation,
 administrator initialization, HTTPS, and the custom Docker image build.
 
+Before adding features, check [功能清单与开发前对照](docs/feature-inventory.zh-CN.md)
+for existing capabilities, verified deployment settings, configuration-only options,
+and remaining development gaps.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./docs/static/img/screenshots/homepage-dark.png" />
   <img alt="Karakeep dashboard with saved links, tags, and lists" src="./screenshots/homepage.png" />

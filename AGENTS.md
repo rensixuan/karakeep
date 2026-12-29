@@ -42,3 +42,15 @@ pnpm + Turborepo monorepo. Most business logic is in `packages/trpc`.
 - Preserve established appearance, interactions and terminology unless a change is requested. Keep shared flows consistent across clients and respect platform conventions, including system gestures.
 - Keep UI copy short and plain, and use translation keys. English is the source of truth and the only special locale.
 - Add only English strings in feature PRs; other locales follow separately.
+
+### Docs
+
+- **[Feature inventory](docs/feature-inventory.zh-CN.md)**: Existing native and custom features, dated deployment settings, configuration options, and development gaps.
+- **docs/docs/03-configuration/01-environment-variables.md**: Explains configuration options for the project.
+
+### Before adding features
+
+- Read the feature inventory before proposing or implementing a new feature, then verify the relevant code, deployed version, client, and configuration. A missing UI entry or disabled setting does not establish a missing implementation.
+- Prefer existing settings, feature combinations, and API/CLI/MCP/Webhook integrations when they satisfy the request. Follow the user's explicit scope.
+- Describe the specific gap and the existing interfaces or components to reuse before implementing new behavior.
+- Update the corresponding inventory entries after feature or deployment-setting changes, including the verification date, limitations, and code references. Treat deployment status as a dated snapshot; mark unverified settings as such and never include actual credentials or personal content.
