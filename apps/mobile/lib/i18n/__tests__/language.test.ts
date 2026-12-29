@@ -200,12 +200,13 @@ describe("English source strings", () => {
 describe.each(SUPPORTED_LANGUAGES)("%s plural forms", (lang) => {
   it("define exactly the categories the language uses", () => {
     const { plurals } = splitPlurals(Object.keys(mobileStrings(lang)));
-    const expected = new Intl.PluralRules(getLanguageTag(lang))
-      .resolvedOptions()
-      .pluralCategories.toSorted();
+    const expected = [
+      ...new Intl.PluralRules(getLanguageTag(lang)).resolvedOptions()
+        .pluralCategories,
+    ].sort();
     expect(plurals.size).toBeGreaterThan(0);
     for (const [base, categories] of plurals) {
-      expect([...categories].toSorted(), base).toEqual(expected);
+      expect([...categories].sort(), base).toEqual(expected);
     }
   });
 });
@@ -215,14 +216,12 @@ describe.each(TRANSLATIONS)("%s translation", (lang) => {
   const strings = mobileStrings(lang);
   const translated = splitPlurals(Object.keys(strings));
 
-  it("has the same keys as English", () => {
-    const missing = [...source.plain, ...source.plurals.keys()].filter(
-      (key) => !translated.plain.has(key) && !translated.plurals.has(key),
-    );
+  // Missing keys are fine, they fall back to English.
+  it("has no keys that English lacks", () => {
     const extra = [...translated.plain, ...translated.plurals.keys()].filter(
       (key) => !source.plain.has(key) && !source.plurals.has(key),
     );
-    expect({ missing, extra }).toEqual({ missing: [], extra: [] });
+    expect(extra).toEqual([]);
   });
 
   it("has no empty strings", () => {
@@ -230,6 +229,36 @@ describe.each(TRANSLATIONS)("%s translation", (lang) => {
       .filter(([, value]) => typeof value !== "string" || value.length === 0)
       .map(([key]) => key);
     expect(empty).toEqual([]);
+  });
+
+  // Keeps diffs small: new keys go next to their English sibling.
+  it("lists keys in English's order", () => {
+    const order = Object.keys(mobileStrings(FALLBACK_LANGUAGE));
+    const shared = Object.keys(strings).filter((key) => order.includes(key));
+    expect(shared).toEqual(order.filter((key) => key in strings));
+  });
+
+  it("keeps English's placeholders and tags", () => {
+    const english = mobileStrings(FALLBACK_LANGUAGE);
+    // Singular forms may spell out the number instead of `{{count}}`.
+    const placeholders = (key: string, value: unknown) => {
+      const all = String(value).match(/\{\{[^}]+\}\}|<\/?\d+>/g) ?? [];
+      const singular = /_(zero|one|two)$/.test(key);
+      return all
+        .filter((p) => !(singular && p === "{{count}}"))
+        .sort()
+        .join(" ");
+    };
+    const broken = Object.entries(strings)
+      .filter(([key, value]) => {
+        const en =
+          english[key] ?? english[key.replace(PLURAL_SUFFIX, "_other")];
+        return (
+          en !== undefined && placeholders(key, en) !== placeholders(key, value)
+        );
+      })
+      .map(([key]) => key);
+    expect(broken).toEqual([]);
   });
 
   it("is applied at runtime and switches back", async () => {

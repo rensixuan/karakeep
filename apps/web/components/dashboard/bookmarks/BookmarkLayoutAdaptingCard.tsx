@@ -20,9 +20,8 @@ import {
   bookmarkLayoutSwitch,
   useBookmarkDisplaySettings,
   useBookmarkLayout,
-} from "@/lib/userLocalSettings/bookmarksLayout";
+} from "@/lib/userLocalSettings/UserLocalSettingsProvider";
 import { cn } from "@/lib/utils";
-import { useQuery } from "@tanstack/react-query";
 import {
   GripVertical,
   Image as ImageIcon,
@@ -32,7 +31,6 @@ import {
 
 import type { ZBookmark } from "@karakeep/shared/types/bookmarks";
 import { useBookmarkListContext } from "@karakeep/shared-react/hooks/bookmark-list-context";
-import { useTRPC } from "@karakeep/shared-react/trpc";
 import { BookmarkTypes } from "@karakeep/shared/types/bookmarks";
 import {
   getBookmarkDisplayTitle,
@@ -44,7 +42,6 @@ import BookmarkActionBar, { FavouriteButton } from "./BookmarkActionBar";
 import BookmarkFavicon from "./BookmarkFavicon";
 import BookmarkFormattedCreatedAt from "./BookmarkFormattedCreatedAt";
 import { getDisplayDomain } from "./FooterLinkURL";
-import BookmarkOwnerIcon from "./BookmarkOwnerIcon";
 import {
   ArchivedActionIcon,
   CARD_ICON_BUTTON_CLASS,
@@ -133,7 +130,7 @@ function BottomRow({
   return (
     <div
       className={cn(
-        "flex w-full shrink-0 items-center justify-between gap-2",
+        "col-span-full flex w-full shrink-0 items-center justify-between gap-2",
         CARD_META_CLASS,
       )}
     >
@@ -171,54 +168,6 @@ function BottomRow({
         {toolbar}
         <BookmarkActionBar bookmark={bookmark} hideFavourite={hideFavourite} />
       </div>
-    </div>
-  );
-}
-
-function OwnerIndicator({
-  bookmark,
-  className = "right-2 top-2",
-}: {
-  bookmark: ZBookmark;
-  className?: string;
-}) {
-  const api = useTRPC();
-  const listContext = useBookmarkListContext();
-  const collaborators = useQuery(
-    api.lists.getCollaborators.queryOptions(
-      {
-        listId: listContext?.id ?? "",
-      },
-      {
-        refetchOnWindowFocus: false,
-        enabled: !!listContext?.hasCollaborators,
-      },
-    ),
-  );
-
-  if (!listContext || listContext.userRole === "owner" || !collaborators.data) {
-    return null;
-  }
-
-  let owner = undefined;
-  if (bookmark.userId === collaborators.data.owner?.id) {
-    owner = collaborators.data.owner;
-  } else {
-    owner = collaborators.data.collaborators.find(
-      (c) => c.userId === bookmark.userId,
-    )?.user;
-  }
-
-  if (!owner) return null;
-
-  return (
-    <div
-      className={cn(
-        "absolute z-40 opacity-0 transition-opacity duration-200 group-focus-within:opacity-100 group-hover:opacity-100",
-        className,
-      )}
-    >
-      <BookmarkOwnerIcon ownerName={owner.name} ownerAvatar={owner.image} />
     </div>
   );
 }
@@ -550,24 +499,33 @@ function ListView({
       : undefined;
   const isTagging = isBookmarkStillTagging(bookmark);
   const img = image("list", cn("size-full rounded-md", imgFitClass));
+  // With the contributor alongside the actions, the footer needs the
+  // space under the thumbnail on phones.
+  const shared = useBookmarkListContext()?.hasCollaborators;
 
   return (
     <div
       className={cn(
         "group relative isolate flex max-h-80 gap-4 overflow-hidden rounded-lg p-3",
+        shared &&
+          "max-sm:grid max-sm:grid-cols-[auto_minmax(0,1fr)] max-sm:items-center max-sm:gap-y-1 max-sm:pb-1",
         className,
       )}
       data-bookmark-index={bookmarkIndex}
     >
       <BulkEditSelectionOverlay bookmark={bookmark} />
-      <OwnerIndicator bookmark={bookmark} className="left-3 top-3" />
       {!hasTitleLink && <KeyboardPreviewLink bookmark={bookmark} />}
       {img && (
         <div className="flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-md sm:size-24">
           {img}
         </div>
       )}
-      <div className="flex min-w-0 flex-1 flex-col justify-between overflow-hidden">
+      <div
+        className={cn(
+          "flex min-w-0 flex-1 flex-col justify-between overflow-hidden",
+          shared && "max-sm:contents",
+        )}
+      >
         <div
           className={cn(
             "flex min-h-0 flex-col gap-1.5 overflow-hidden sm:gap-1",
@@ -654,14 +612,17 @@ function GridView({
     <div
       className={cn(
         "group relative isolate flex flex-col overflow-hidden rounded-lg",
+        // The banner follows the card's width (a 2:1 box, kept between 7rem and
+        // 14rem), so wide cards don't crop their image to a strip. cqw is the
+        // masonry column's width, which is the card's.
+        "[--banner-h:clamp(7rem,50cqw,14rem)]",
         className,
-        // An image, a two line title, a row of tags and the footer, and no more
-        isFixedHeight && "h-[18.25rem] max-sm:h-auto",
+        // A banner, a two line title, a row of tags and the footer, and no more
+        isFixedHeight && "h-[calc(var(--banner-h)+8.25rem)] max-sm:h-auto",
       )}
       data-bookmark-index={bookmarkIndex}
     >
       <BulkEditSelectionOverlay bookmark={bookmark} />
-      <OwnerIndicator bookmark={bookmark} className="left-2 top-2" />
       {!hasTitleLink && <KeyboardPreviewLink bookmark={bookmark} />}
       <CardToolbar bookmark={bookmark} />
       {img ? (
@@ -672,7 +633,9 @@ function GridView({
               ? "min-h-20 flex-1"
               : cn(
                   "shrink-0",
-                  !isFixedHeight && imageIsPlaceholder ? "h-14" : "h-40",
+                  !isFixedHeight && imageIsPlaceholder
+                    ? "h-14"
+                    : "h-[var(--banner-h)]",
                 ),
             phoneImageClass,
           )}
@@ -760,7 +723,6 @@ function CompactView({
       data-bookmark-index={bookmarkIndex}
     >
       <BulkEditSelectionOverlay bookmark={bookmark} />
-      <OwnerIndicator bookmark={bookmark} />
       {!showTitle && <KeyboardPreviewLink bookmark={bookmark} />}
       {bookmark.content.type === BookmarkTypes.LINK && (
         <BookmarkFavicon

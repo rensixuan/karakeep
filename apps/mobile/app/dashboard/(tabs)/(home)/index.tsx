@@ -1,22 +1,31 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { Platform, View } from "react-native";
 import * as Haptics from "expo-haptics";
-import * as ImagePicker from "expo-image-picker";
 import * as Clipboard from "expo-clipboard";
 import { router, Stack } from "expo-router";
 import { AppIcon } from "@/components/ui/AppIcon";
 import BookmarkListHeader from "@/components/bookmarks/BookmarkListHeader";
 import UpdatingBookmarkList from "@/components/bookmarks/UpdatingBookmarkList";
 import { ConnectionBanner } from "@/components/ConnectionBanner";
+import { ShareSheetTip } from "@/components/ShareSheetTip";
 import InlineSearch from "@/components/search/InlineSearch";
 import { ProfileAvatarButton } from "@/components/settings/ProfileAvatarButton";
 import AndroidSearchBar from "@/components/ui/AndroidSearchBar";
 import { FAB } from "@/components/ui/FAB";
 import { showOrganizeToast, showUndoToast } from "@/components/ui/Toast";
 
+import {
+  isKnownUnreachable,
+  isUnreachableError,
+  queuePendingBookmark,
+} from "@/lib/pendingBookmarks";
+import { pickFile, pickPhoto } from "@/lib/pickUpload";
+import { useIsSelecting } from "@/lib/bulkSelection";
 import useAppSettings from "@/lib/settings";
 import { useUploadAsset } from "@/lib/upload";
-import { useTranslation } from "@/lib/i18n/hooks";
+import type { UploadFile } from "@/lib/upload";
+import { useConnectionStatus } from "@/lib/useConnectionStatus";
+import { useCommonStrings, useTranslation } from "@/lib/i18n/hooks";
 import { useColorScheme } from "@/lib/useColorScheme";
 import { useMenuIconColors } from "@/lib/useMenuIconColors";
 import { MenuView } from "@react-native-menu/menu";
@@ -26,49 +35,39 @@ import {
   useCreateBookmark,
   useDeleteBookmark,
 } from "@karakeep/shared-react/hooks/bookmarks";
+import { SUPPORTED_BOOKMARK_ASSET_TYPES } from "@karakeep/shared/assetdb";
 import { BookmarkTypes } from "@karakeep/shared/types/bookmarks";
-
-/**
- * The picker can re-encode a HEIC original to JPEG while still describing it by
- * the original's name and type, so trust the extension of the file it produced.
- */
-function getUploadableImageFile(asset: ImagePicker.ImagePickerAsset) {
-  const extension = asset.uri.split(".").pop()?.toLowerCase();
-  const type =
-    extension === "jpg" || extension === "jpeg"
-      ? "image/jpeg"
-      : extension === "png"
-        ? "image/png"
-        : (asset.mimeType ?? "image/jpeg");
-  const baseName = (asset.fileName ?? "photo").replace(/\.[^.]+$/, "");
-  return { type, name: `${baseName}.${type.split("/")[1]}` };
-}
 
 function useNewBookmarkActions(openNewBookmarkModal: () => void) {
   const { settings } = useAppSettings();
   const { t } = useTranslation();
+  const { somethingWentWrong } = useCommonStrings();
   const { menuIconColor } = useMenuIconColors();
-  const uploadToastIdRef = useRef<string | number | null>(null);
   const createBookmark = useCreateBookmark();
+  const connectionStatus = useConnectionStatus();
   const { mutate: deleteBookmark } = useDeleteBookmark();
 
-  const { uploadAsset } = useUploadAsset(settings, {
-    onSuccess: (bookmark) => {
-      if (uploadToastIdRef.current !== null) {
-        sonnerToast.dismiss(uploadToastIdRef.current);
-        uploadToastIdRef.current = null;
-      }
-      showOrganizeToast(t("home.photo_saved"), bookmark.id);
-    },
-    onError: (e) => {
-      if (uploadToastIdRef.current !== null) {
-        sonnerToast.error(e, { id: uploadToastIdRef.current });
-        uploadToastIdRef.current = null;
-      } else {
-        sonnerToast.error(e);
-      }
-    },
-  });
+  const { uploadAssetAsync } = useUploadAsset(settings);
+
+  const saveFile = async (
+    pick: () => Promise<UploadFile | undefined>,
+    labels: { uploading: string; saved: string },
+  ) => {
+    let toastId: string | number | undefined;
+    try {
+      const file = await pick();
+      if (!file) return;
+      toastId = sonnerToast.loading(labels.uploading);
+      const bookmark = await uploadAssetAsync(file);
+      sonnerToast.dismiss(toastId);
+      showOrganizeToast(labels.saved, bookmark.id);
+    } catch (e) {
+      sonnerToast.error(
+        e instanceof Error ? e.message : somethingWentWrong,
+        toastId === undefined ? undefined : { id: toastId },
+      );
+    }
+  };
 
   const onPressAction = async ({
     nativeEvent,
@@ -78,56 +77,42 @@ function useNewBookmarkActions(openNewBookmarkModal: () => void) {
     Haptics.selectionAsync();
     if (nativeEvent.event === "new") {
       openNewBookmarkModal();
+    } else if (nativeEvent.event === "other_apps") {
+      router.push("/dashboard/settings/share-sheet");
     } else if (nativeEvent.event === "library") {
-      try {
-        const result = await ImagePicker.launchImageLibraryAsync({
-          mediaTypes: ["images"],
-          quality: settings.imageQuality,
-          allowsMultipleSelection: false,
-          // Hand us JPEGs rather than HEIC, which the server can't store.
-          preferredAssetRepresentationMode:
-            ImagePicker.UIImagePickerPreferredAssetRepresentationMode
-              .Compatible,
-        });
-        if (!result.canceled) {
-          const asset = result.assets[0];
-          if (!asset) {
-            return;
-          }
-          uploadToastIdRef.current = sonnerToast.loading(
-            t("home.uploading_photo"),
-          );
-          uploadAsset({
-            ...getUploadableImageFile(asset),
-            uri: asset.uri,
-          });
-        }
-      } catch {
-        if (uploadToastIdRef.current !== null) {
-          sonnerToast.error(t("home.failed_open_photo_library"), {
-            id: uploadToastIdRef.current,
-          });
-          uploadToastIdRef.current = null;
-        } else {
-          sonnerToast.error(t("home.failed_open_photo_library"));
-        }
-      }
+      await saveFile(() => pickPhoto(settings.imageQuality), {
+        uploading: t("home.uploading_photo"),
+        saved: t("home.photo_saved"),
+      });
+    } else if (nativeEvent.event === "files") {
+      await saveFile(() => pickFile(SUPPORTED_BOOKMARK_ASSET_TYPES), {
+        uploading: t("home.uploading_file"),
+        saved: t("home.file_saved"),
+      });
     } else if (nativeEvent.event === "clipboard") {
       if (createBookmark.isPending) return;
 
       const toastId = sonnerToast.loading(t("home.reading_clipboard_status"));
+      let url: string | undefined;
+      let contents = "";
+      const queue = () => {
+        queuePendingBookmark(
+          settings,
+          url ? { type: "link", url } : { type: "text", text: contents },
+        );
+        sonnerToast(t("pending_bookmarks.queued_toast"), { id: toastId });
+      };
       try {
-        const contents = (await Clipboard.getStringAsync()).trim();
+        contents = (await Clipboard.getStringAsync()).trim();
         if (!contents) {
           sonnerToast.error(t("home.clipboard_empty"), { id: toastId });
           return;
         }
 
-        let isUrl = false;
         try {
           const parsed = new URL(contents);
           if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-            isUrl = true;
+            url = parsed.toString();
             sonnerToast.loading(t("home.saving_link"), { id: toastId });
           }
         } catch {
@@ -135,10 +120,15 @@ function useNewBookmarkActions(openNewBookmarkModal: () => void) {
           sonnerToast.loading(t("home.saving_note"), { id: toastId });
         }
 
-        const resp = await (isUrl
+        if (isKnownUnreachable(connectionStatus)) {
+          queue();
+          return;
+        }
+
+        const resp = await (url
           ? createBookmark.mutateAsync({
               type: BookmarkTypes.LINK,
-              url: new URL(contents).toString(),
+              url,
               source: "mobile",
             })
           : createBookmark.mutateAsync({
@@ -157,6 +147,11 @@ function useNewBookmarkActions(openNewBookmarkModal: () => void) {
           );
         }
       } catch (e) {
+        // Only set once the clipboard was read, so it was the save that failed.
+        if (contents && isUnreachableError(e)) {
+          queue();
+          return;
+        }
         sonnerToast.error(
           e instanceof Error ? e.message : t("home.failed_save_clipboard"),
           { id: toastId },
@@ -184,6 +179,18 @@ function useNewBookmarkActions(openNewBookmarkModal: () => void) {
       image: Platform.select({ ios: "photo" }),
       imageColor: Platform.select({ ios: menuIconColor }),
     },
+    {
+      id: "files",
+      title: t("home.menu_add_from_files"),
+      image: Platform.select({ ios: "folder" }),
+      imageColor: Platform.select({ ios: menuIconColor }),
+    },
+    {
+      id: "other_apps",
+      title: t("home.menu_save_from_other_apps"),
+      image: Platform.select({ ios: "square.and.arrow.up" }),
+      imageColor: Platform.select({ ios: menuIconColor }),
+    },
   ];
 
   return { onPressAction, actions };
@@ -193,6 +200,7 @@ export default function Home() {
   const { t } = useTranslation();
   const { colors } = useColorScheme();
   const [searchActive, setSearchActive] = useState(false);
+  const isSelecting = useIsSelecting();
   const { onPressAction, actions } = useNewBookmarkActions(() =>
     router.push("/dashboard/bookmarks/new"),
   );
@@ -212,7 +220,13 @@ export default function Home() {
         />
       )}
       <UpdatingBookmarkList
-        header={<ConnectionBanner />}
+        header={
+          <>
+            <ConnectionBanner />
+            <ShareSheetTip />
+          </>
+        }
+        errorFooter={<ConnectionBanner pendingOnly />}
         query={{ archived: false }}
         scrollToTopOnSave
         emptyState={{
@@ -246,7 +260,7 @@ export default function Home() {
             ),
           }}
         />
-      ) : (
+      ) : isSelecting ? null : (
         <FAB>
           <MenuView
             onPressAction={onPressAction}

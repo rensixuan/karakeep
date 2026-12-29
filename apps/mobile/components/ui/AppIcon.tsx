@@ -12,6 +12,7 @@ import {
   ChevronUp,
   Circle,
   CircleCheck,
+  CircleMinus,
   Clock3,
   Ellipsis,
   FileText,
@@ -21,7 +22,9 @@ import {
   List,
   ListFilter,
   MessageSquareText,
+  Minus,
   NotepadText,
+  PanelLeft,
   PenLine,
   Pencil,
   Plus,
@@ -34,6 +37,7 @@ import {
   Tag,
   Trash2,
   Users,
+  X,
 } from "lucide-react-native";
 
 /**
@@ -51,6 +55,7 @@ const SF_SYMBOLS = new Map<LucideIcon, SFSymbol>([
   [ChevronUp, "chevron.up"],
   [Circle, "circle"],
   [CircleCheck, "checkmark.circle.fill"],
+  [CircleMinus, "minus.circle"],
   [Clock3, "clock"],
   [Ellipsis, "ellipsis"],
   [FileText, "doc.text"],
@@ -60,7 +65,9 @@ const SF_SYMBOLS = new Map<LucideIcon, SFSymbol>([
   [List, "list.bullet"],
   [ListFilter, "line.3.horizontal.decrease.circle"],
   [MessageSquareText, "text.bubble"],
+  [Minus, "minus"],
   [NotepadText, "note.text"],
+  [PanelLeft, "sidebar.left"],
   [PenLine, "highlighter"],
   [Pencil, "pencil"],
   [Plus, "plus"],
@@ -73,6 +80,7 @@ const SF_SYMBOLS = new Map<LucideIcon, SFSymbol>([
   [Tag, "tag"],
   [Trash2, "trash"],
   [Users, "person.2"],
+  [X, "xmark"],
 ]);
 
 export function AppIcon({

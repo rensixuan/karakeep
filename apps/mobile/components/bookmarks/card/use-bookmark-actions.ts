@@ -1,16 +1,26 @@
 import { useOfflineAvailability } from "@/components/bookmarks/useOfflineAvailability";
+import { canRemoveFromList, startSelecting } from "@/lib/bulkSelection";
+import { useClientConfig } from "@/lib/client-config";
 import { getBookmarkDisplayTitle } from "@/lib/bookmarkDisplay";
 import useAppSettings from "@/lib/settings";
 import { shareBookmark } from "@/lib/shareBookmark";
 import { useMenuIconColors } from "@/lib/useMenuIconColors";
 import type { MenuAction } from "@react-native-menu/menu";
-import { router } from "expo-router";
+import { router, useRoute } from "expo-router";
 import { Alert, Platform } from "react-native";
 
+import { useBookmarkListContext } from "@karakeep/shared-react/hooks/bookmark-list-context";
 import {
   useDeleteBookmark,
+  usePreserveBookmarkVideo,
+  usePreserveOfflineCopy,
+  useRecrawlBookmark,
   useUpdateBookmark,
 } from "@karakeep/shared-react/hooks/bookmarks";
+import {
+  useAddBookmarkToList,
+  useRemoveBookmarkFromList,
+} from "@karakeep/shared-react/hooks/lists";
 import type { ZBookmark } from "@karakeep/shared/types/bookmarks";
 import { BookmarkTypes } from "@karakeep/shared/types/bookmarks";
 
@@ -34,6 +44,8 @@ export interface BookmarkActionController {
   isArchived: boolean;
   isAvailableOffline: boolean;
   toggleArchived: () => void;
+  /** Whether any bulk action could apply to it here. */
+  canSelect: boolean;
 }
 
 export function useBookmarkActions(
@@ -47,6 +59,10 @@ export function useBookmarkActions(
   const { settings } = useAppSettings();
   const { menuIconColor, destructiveMenuIconColor } = useMenuIconColors();
   const offlineAvailability = useOfflineAvailability(bookmark.id);
+  const clientConfig = useClientConfig();
+  // Set when the card's shown inside a list
+  const list = useBookmarkListContext();
+  const { key: screen } = useRoute();
   const supportsOfflineReading =
     bookmark.content.type === BookmarkTypes.LINK ||
     bookmark.content.type === BookmarkTypes.TEXT;
@@ -95,6 +111,61 @@ export function useBookmarkActions(
       onError,
     });
 
+  const { mutate: recrawlBookmark, isPending: isRecrawlPending } =
+    useRecrawlBookmark({
+      onSuccess: () => {
+        toast({
+          message: t("bookmark_actions.recrawl_queued"),
+          showProgress: false,
+        });
+      },
+      onError,
+    });
+
+  const { mutate: saveCopy } = usePreserveOfflineCopy({
+    onSuccess: (_res, req) => {
+      toast({
+        message:
+          req.kind === "pdf"
+            ? t("bookmark_actions.saving_pdf")
+            : t("bookmark_actions.saving_copy"),
+        showProgress: false,
+      });
+    },
+    onError,
+  });
+
+  const { mutate: saveVideo } = usePreserveBookmarkVideo({
+    onSuccess: () => {
+      toast({
+        message: t("bookmark_actions.video_queued"),
+        showProgress: false,
+      });
+    },
+    onError,
+  });
+
+  // Undo puts it back without another undo toast
+  const { mutate: addToList } = useAddBookmarkToList({ onError });
+
+  const { mutate: removeFromList } = useRemoveBookmarkFromList({
+    onSuccess: (_res, req) => {
+      // Only a bookmark's owner can add it to a list, so editors removing
+      // someone else's bookmark get no undo
+      if (!isOwner) {
+        toast({
+          message: t("bookmark_actions.removed_from_list"),
+          showProgress: false,
+        });
+        return;
+      }
+      showUndoToast(t("bookmark_actions.removed_from_list"), () =>
+        addToList(req),
+      );
+    },
+    onError,
+  });
+
   const isFavourited = Boolean(
     variables ? variables.favourited : bookmark.favourited,
   );
@@ -124,7 +195,27 @@ export function useBookmarkActions(
       ],
     );
 
+  const isOwnLink = isOwner && bookmark.content.type === BookmarkTypes.LINK;
+  const isRemovable = canRemoveFromList(list);
+  const canSelect = isOwner || isRemovable;
+  // It's the first thing to try on a page that couldn't be fetched
+  const hasCrawlFailed =
+    bookmark.content.type === BookmarkTypes.LINK &&
+    bookmark.content.crawlStatus === "failure";
+  const recrawlAction: MenuAction = {
+    id: "recrawl",
+    title: t("bookmark_actions.recrawl"),
+    image: Platform.select({ ios: "arrow.clockwise" }),
+    imageColor: Platform.select({ ios: menuIconColor }),
+    attributes: {
+      ...(isRecrawlPending && { disabled: true }),
+    },
+  };
+
   const menuActions: MenuAction[] = [];
+  if (isOwnLink && hasCrawlFailed) {
+    menuActions.push(recrawlAction);
+  }
   if (isOwner) {
     menuActions.push(
       {
@@ -154,6 +245,15 @@ export function useBookmarkActions(
         imageColor: Platform.select({ ios: menuIconColor }),
       },
     );
+  }
+
+  if (isRemovable) {
+    menuActions.push({
+      id: "remove-from-list",
+      title: t("bookmark_actions.remove_from_list"),
+      image: Platform.select({ ios: "text.badge.minus" }),
+      imageColor: Platform.select({ ios: menuIconColor }),
+    });
   }
 
   if (supportsOfflineReading) {
@@ -199,6 +299,44 @@ export function useBookmarkActions(
     }
   }
 
+  // Kept on the server, unlike the download for reading offline on the phone
+  if (isOwnLink) {
+    menuActions.push({
+      id: "saved-copies",
+      title: t("bookmark_actions.saved_copies"),
+      image: Platform.select({ ios: "square.and.arrow.down.on.square" }),
+      imageColor: Platform.select({ ios: menuIconColor }),
+      subactions: [
+        {
+          id: "save-copy",
+          title: t("bookmark_actions.save_copy"),
+          image: Platform.select({ ios: "doc.richtext" }),
+          imageColor: Platform.select({ ios: menuIconColor }),
+        },
+        {
+          id: "save-pdf",
+          title: t("bookmark_actions.save_pdf"),
+          image: Platform.select({ ios: "doc.text" }),
+          imageColor: Platform.select({ ios: menuIconColor }),
+        },
+        ...(clientConfig.crawler.videoDownloadOnDemand
+          ? [
+              {
+                id: "save-video",
+                title: t("bookmark_actions.save_video"),
+                image: Platform.select({ ios: "film" }),
+                imageColor: Platform.select({ ios: menuIconColor }),
+              },
+            ]
+          : []),
+      ],
+    });
+  }
+
+  if (isOwnLink && !hasCrawlFailed) {
+    menuActions.push(recrawlAction);
+  }
+
   if (isOwner) {
     menuActions.push({
       id: "delete",
@@ -230,6 +368,16 @@ export function useBookmarkActions(
       image: Platform.select({ ios: "square.and.arrow.up" }),
       imageColor: Platform.select({ ios: menuIconColor }),
     },
+    ...(canSelect
+      ? [
+          {
+            id: "select",
+            title: actions.select,
+            image: Platform.select({ ios: "checkmark.circle" }),
+            imageColor: Platform.select({ ios: menuIconColor }),
+          },
+        ]
+      : []),
     ...menuActions,
   ];
 
@@ -238,11 +386,23 @@ export function useBookmarkActions(
       toggleFavourite();
     } else if (actionId === "share") {
       share();
+    } else if (actionId === "select") {
+      startSelecting(screen, [bookmark]);
     } else if (
       actionId === "make-available-offline" ||
       actionId === "update-offline-copy"
     ) {
       void offlineAvailability.save();
+    } else if (actionId === "save-copy") {
+      saveCopy({ bookmarkId: bookmark.id, kind: "fullPageArchive" });
+    } else if (actionId === "save-pdf") {
+      saveCopy({ bookmarkId: bookmark.id, kind: "pdf" });
+    } else if (actionId === "save-video") {
+      saveVideo({ bookmarkId: bookmark.id });
+    } else if (actionId === "remove-from-list" && list) {
+      removeFromList({ listId: list.id, bookmarkId: bookmark.id });
+    } else if (actionId === "recrawl") {
+      recrawlBookmark({ bookmarkId: bookmark.id });
     } else if (actionId === "remove-offline-copy") {
       offlineAvailability.confirmRemove();
     } else if (actionId === "delete") {
@@ -277,5 +437,6 @@ export function useBookmarkActions(
         bookmarkId: bookmark.id,
         archived: !bookmark.archived,
       }),
+    canSelect,
   };
 }

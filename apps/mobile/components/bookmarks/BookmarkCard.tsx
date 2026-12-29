@@ -1,10 +1,14 @@
-import { AppIcon } from "@/components/ui/AppIcon";
+import { AppIcon, SelectionIndicator } from "@/components/ui/AppIcon";
 import { Text } from "@/components/ui/Text";
+import {
+  toggleSelected,
+  useBulkSelection,
+  useIsSelecting,
+} from "@/lib/bulkSelection";
 import useAppSettings from "@/lib/settings";
 import { buildApiHeaders } from "@/lib/utils";
 import { useWhoAmI } from "@karakeep/shared-react/hooks/users";
 import { useQuery } from "@tanstack/react-query";
-import { isAfter, subYears } from "date-fns";
 import type { ImageSource } from "expo-image";
 import { Image } from "expo-image";
 import type { Href } from "expo-router";
@@ -17,8 +21,15 @@ import ReanimatedSwipeable from "react-native-gesture-handler/ReanimatedSwipeabl
 import * as Haptics from "expo-haptics";
 import type { MenuAction } from "@react-native-menu/menu";
 import type { LucideIcon } from "lucide-react-native";
-import { Archive, ArrowDownToLine, Globe, Star } from "lucide-react-native";
 import {
+  Archive,
+  ArrowDownToLine,
+  FileText,
+  Globe,
+  Star,
+} from "lucide-react-native";
+import {
+  formatSavedDate,
   getBookmarkDisplayTitle,
   getDisplayHost,
   getNoteBody,
@@ -31,10 +42,12 @@ import { BookmarkTypes } from "@karakeep/shared/types/bookmarks";
 import {
   getBookmarkLinkImageUrl,
   getBookmarkRefreshInterval,
+  isBookmarkStillCrawling,
+  isBookmarkStillTagging,
 } from "@karakeep/shared/utils/bookmarkUtils";
 
-import { getIntlLocale } from "@/lib/i18n";
 import { useTranslation } from "@/lib/i18n/hooks";
+import { Skeleton } from "../ui/Skeleton";
 import { useToast } from "../ui/Toast";
 import BookmarkAssetImage from "./BookmarkAssetImage";
 import BookmarkTextMarkdown from "./BookmarkTextMarkdown";
@@ -50,13 +63,7 @@ import { useBookmarkActions } from "./card/use-bookmark-actions";
 function BookmarkFooterMetadata({ ctx }: { ctx: BookmarkCardContext }) {
   const { colors } = useColorScheme();
   const { t } = useTranslation();
-  const oneYearAgo = subYears(new Date(), 1);
-  // Intl puts the day and month in each language's own order ("Nov 8", "8 lis").
-  const dateLabel = ctx.bookmark.createdAt.toLocaleDateString(getIntlLocale(), {
-    month: "short",
-    day: "numeric",
-    year: isAfter(ctx.bookmark.createdAt, oneYearAgo) ? undefined : "numeric",
-  });
+  const dateLabel = formatSavedDate(ctx.bookmark.createdAt);
 
   return (
     <View className="min-w-0 flex-row items-center gap-1">
@@ -113,11 +120,11 @@ function ExpandedLinkImage({ source }: { source: ImageSource }) {
   );
 }
 
-function LinkPlaceholder({ iconSize }: { iconSize: number }) {
+function ImagePlaceholder({ icon }: { icon: LucideIcon }) {
   const { colors } = useColorScheme();
   return (
     <View className="h-full w-full items-center justify-center bg-background dark:bg-muted/20">
-      <AppIcon icon={Globe} size={iconSize} color={colors.grey} />
+      <AppIcon icon={icon} size={24} color={colors.grey} />
     </View>
   );
 }
@@ -143,9 +150,16 @@ function useLinkCardContext({
       : { uri: imageUrl.url }
     : undefined;
 
+  // Hold the image's spot while the crawler may still find one.
+  const isCrawling = !source && isBookmarkStillCrawling(bookmark);
+
   return {
     // A page with no image just leads with its title in the expanded layout.
-    media: source ? <ExpandedLinkImage source={source} /> : undefined,
+    media: source ? (
+      <ExpandedLinkImage source={source} />
+    ) : isCrawling ? (
+      <Skeleton className="h-44 w-full rounded-none" />
+    ) : undefined,
     compactMedia: (
       <View
         className="h-[72px] w-[72px] overflow-hidden rounded-lg"
@@ -157,8 +171,10 @@ function useLinkCardContext({
             style={{ width: "100%", height: "100%" }}
             contentFit="cover"
           />
+        ) : isCrawling ? (
+          <Skeleton className="h-full w-full rounded-none" />
         ) : (
-          <LinkPlaceholder iconSize={24} />
+          <ImagePlaceholder icon={Globe} />
         )}
       </View>
     ),
@@ -209,17 +225,31 @@ function useAssetCardContext({
   if (bookmark.content.type !== BookmarkTypes.ASSET) {
     return undefined;
   }
+  // A PDF has no image until its screenshot is ready. Loading the PDF itself as
+  // one can run Android out of memory.
   const assetImage =
     bookmark.assets.find((r) => r.assetType == "assetScreenshot")?.id ??
-    bookmark.content.assetId;
+    (bookmark.content.assetType === "image"
+      ? bookmark.content.assetId
+      : undefined);
 
   return {
-    media: <BookmarkAssetImage assetId={assetImage} className="h-44 w-full" />,
-    compactMedia: (
+    media: assetImage ? (
+      <BookmarkAssetImage assetId={assetImage} className="h-44 w-full" />
+    ) : (
+      <View className="h-44 w-full">
+        <ImagePlaceholder icon={FileText} />
+      </View>
+    ),
+    compactMedia: assetImage ? (
       <BookmarkAssetImage
         assetId={assetImage}
         className="h-[72px] w-[72px] overflow-hidden rounded-lg bg-background dark:bg-muted/20"
       />
+    ) : (
+      <View className="h-[72px] w-[72px] overflow-hidden rounded-lg">
+        <ImagePlaceholder icon={FileText} />
+      </View>
     ),
     title: getBookmarkDisplayTitle(bookmark),
   };
@@ -242,7 +272,8 @@ function CardActions({
   itemName?: string;
 }) {
   return (
-    <View className="absolute bottom-3 right-3">
+    // Same height as the tag row, so the icons share its centre line.
+    <View className="absolute bottom-3 right-3 h-[22px] justify-center">
       <ActionBar actions={actions} compact={compact} itemName={itemName} />
     </View>
   );
@@ -263,7 +294,7 @@ function CardLayout({ ctx }: { ctx: BookmarkCardContext }) {
           className="min-h-[22px] justify-center"
           style={{ paddingRight: EXPANDED_ACTIONS_CLEARANCE }}
         >
-          <TagList bookmark={ctx.bookmark} maxVisible={3} />
+          <TagList bookmark={ctx.bookmark} />
         </View>
       </View>
     </BookmarkCardContainer.Provider>
@@ -275,7 +306,10 @@ function ListLayout({ ctx }: { ctx: BookmarkCardContext }) {
   const { settings } = useAppSettings();
   const showsNote = settings.showNotes && Boolean(ctx.bookmark.note?.trim());
   const hasRowBelowMeta =
-    ctx.bookmark.tags.length > 0 || Boolean(ctx.compactBody) || showsNote;
+    ctx.bookmark.tags.length > 0 ||
+    isBookmarkStillTagging(ctx.bookmark) ||
+    Boolean(ctx.compactBody) ||
+    showsNote;
 
   return (
     <BookmarkCardContainer.Provider value={ctx}>
@@ -318,6 +352,16 @@ function ListLayout({ ctx }: { ctx: BookmarkCardContext }) {
 
 const SWIPE_ACTION_WIDTH = 84;
 const SWIPE_TAP_GUARD_MS = 700;
+// Horizontal travel before the swipe claims the touch. At the default 10pt an
+// arcing thumb scroll could still start a swipe; at 30pt only a near-horizontal
+// drag does.
+const SWIPE_ACTIVATION_OFFSET = 30;
+// Release past three quarters of the action to trigger it, so a short drag
+// that slips past activation snaps back instead of starring or archiving.
+const SWIPE_TRIGGER_THRESHOLD = SWIPE_ACTION_WIDTH * 0.75;
+// Cards sit 16pt from the screen edge; ignoring their first 24pt leaves the
+// iOS edge-swipe-back zone to the navigator.
+const SWIPE_LEFT_EDGE_INSET = 24;
 
 function SwipeAction({
   icon: Icon,
@@ -470,10 +514,13 @@ function CardGestures({
     <ReanimatedSwipeable
       ref={swipeableRef}
       friction={1.6}
+      hitSlop={{ left: -SWIPE_LEFT_EDGE_INSET }}
       overshootLeft={false}
       overshootRight={false}
-      leftThreshold={SWIPE_ACTION_WIDTH / 2}
-      rightThreshold={SWIPE_ACTION_WIDTH / 2}
+      dragOffsetFromLeft={SWIPE_ACTIVATION_OFFSET}
+      dragOffsetFromRight={-SWIPE_ACTIVATION_OFFSET}
+      leftThreshold={SWIPE_TRIGGER_THRESHOLD}
+      rightThreshold={SWIPE_TRIGGER_THRESHOLD}
       renderLeftActions={() => (
         <SwipeAction
           icon={Star}
@@ -514,6 +561,63 @@ function CardGestures({
     >
       {card}
     </ReanimatedSwipeable>
+  );
+}
+
+/** While selecting, the whole card is one checkbox. */
+function SelectableCard({
+  label,
+  isSelected,
+  disabled,
+  onToggle,
+  children,
+}: {
+  label?: string;
+  isSelected: boolean;
+  disabled: boolean;
+  onToggle: () => void;
+  children: React.ReactNode;
+}) {
+  const { colors } = useColorScheme();
+  // A swipe that ends on the card still counts as a press.
+  const pressStartX = useRef(0);
+  return (
+    <BookmarkCardContainer.Root>
+      <Pressable
+        accessibilityRole="checkbox"
+        accessibilityLabel={label}
+        accessibilityState={{ checked: isSelected, disabled }}
+        disabled={disabled}
+        className={disabled ? "opacity-50" : undefined}
+        onPressIn={(e) => {
+          pressStartX.current = e.nativeEvent.pageX;
+        }}
+        onPress={(e) => {
+          const distance = Math.abs(e.nativeEvent.pageX - pressStartX.current);
+          if (distance < SWIPE_ACTIVATION_OFFSET) {
+            void Haptics.selectionAsync();
+            onToggle();
+          }
+        }}
+      >
+        <View pointerEvents="none">{children}</View>
+        {!disabled && (
+          <View className="absolute bottom-3 right-3">
+            <SelectionIndicator
+              selected={isSelected}
+              selectedColor={colors.primary}
+              color={colors.grey}
+            />
+          </View>
+        )}
+        {isSelected && (
+          <View
+            className="absolute inset-0 rounded-xl border-2 border-primary"
+            style={{ borderCurve: "continuous" }}
+          />
+        )}
+      </Pressable>
+    </BookmarkCardContainer.Root>
   );
 }
 
@@ -572,6 +676,33 @@ export default function BookmarkCard({
   const Layout = settings.bookmarkLayout === "list" ? ListLayout : CardLayout;
   const isOwner = currentUser?.id === bookmark.userId;
   const actions = useBookmarkActions(bookmark, isOwner);
+  const isSelecting = useIsSelecting();
+  const isSelected = useBulkSelection((state) =>
+    state.bookmarks.some((b) => b.id === bookmark.id),
+  );
+  const content = (
+    <Layout
+      ctx={{
+        ...ctx,
+        isOwner,
+        actions,
+        bookmark,
+      }}
+    />
+  );
+
+  if (isSelecting) {
+    return (
+      <SelectableCard
+        label={ctx?.title}
+        isSelected={isSelected}
+        disabled={!actions.canSelect}
+        onToggle={() => toggleSelected(bookmark)}
+      >
+        {content}
+      </SelectableCard>
+    );
+  }
 
   return (
     <CardGestures
@@ -593,14 +724,7 @@ export default function BookmarkCard({
         />
       }
     >
-      <Layout
-        ctx={{
-          ...ctx,
-          isOwner,
-          actions,
-          bookmark,
-        }}
-      />
+      {content}
     </CardGestures>
   );
 }

@@ -1,8 +1,9 @@
 // The local crawler: fetches pages with the browser (or over plain HTTP when
 // there's no browser or the user has browser crawling disabled), parses them
-// in a subprocess, downloads assets and archives pages with monolith. The
-// crawler worker uses it directly unless CRAWLER_REMOTE_URL is set, and a
-// remote crawler (remoteCrawlerServer.ts) uses it to serve other workers.
+// in a subprocess, downloads assets, downscales banners with sharp and
+// archives pages with monolith. The crawler worker uses it directly unless
+// SANDBOX_REMOTE_URL is set, and a remote sandbox (sandbox/server.ts) uses it
+// to serve other workers.
 
 import { execa } from "execa";
 import { fetchWithProxy, matchesNoProxy, validateUrl } from "../../network";
@@ -25,11 +26,13 @@ import {
 import {
   addLogFields,
   ASSET_TYPES,
+  optimizeBannerImage,
   setSpanAttributes,
 } from "@karakeep/shared-server";
 import serverConfig from "@karakeep/shared/config";
 import { tryCatch } from "@karakeep/shared/tryCatch";
 
+import type { AutoconsentState } from "../utils/autoconsent";
 import type {
   CrawlContext,
   CrawlPageResult,
@@ -61,9 +64,12 @@ import {
   shouldRetryCrawlStatusCode,
   truncateUrl,
 } from "../utils/crawlerUtils";
-import { isLikelyChallengePage } from "../utils/metadataResolver";
-import { runParseSubprocess } from "../utils/parseSubprocess";
+import { downloadBanner } from "./banner";
+import { decodeHtml } from "./decodeHtml";
+import { isLikelyChallengePage } from "../utils/html/interstitials";
+import { runParseSubprocess } from "../utils/html/parseSubprocess";
 import { installRedirectGuard } from "../utils/redirectGuard";
+import { subprocessEnv } from "../utils/subprocessEnv";
 import { CAPTURED_ASSETS, span, traced } from "./common";
 
 let initPromise: Promise<void> | null = null;
@@ -79,6 +85,15 @@ export const localCrawler: Crawler = {
     getContentTypeAndMetadata(ctx, opts),
   fetchPage: (ctx, opts) => fetchPage(ctx, opts),
   fetchAsset: (ctx, url, fileType) => fetchAsset(ctx, url, fileType),
+  fetchBanner: async (ctx, url) => {
+    const banner = await downloadBanner(ctx, url, fetchAsset);
+    if (!banner) {
+      return null;
+    }
+    return (
+      (await optimizeBannerImage(banner.image, banner.contentType)) ?? banner
+    );
+  },
   archivePage: (ctx, html, url, assetPath) =>
     archivePage(ctx, html, url, assetPath),
 };
@@ -88,12 +103,15 @@ async function fetchPage(
   opts: FetchPageOptions,
 ): Promise<FetchedPage> {
   const page = await loadPage(ctx, opts);
-  return { ...page, parsed: await parsePage(ctx, page, opts) };
+  const parsed = parsePage(ctx, page, opts);
+  // The caller sees the failure when it awaits parsed.
+  parsed.catch(() => undefined);
+  return { ...page, parsed };
 }
 
 /**
  * The first half of fetchPage: crawls the page, or screenshots the
- * precrawled archive. Exported for the remote crawler, which streams the page
+ * precrawled archive. Exported for the remote sandbox, which streams the page
  * back while it's being parsed.
  */
 export async function loadPage(
@@ -122,7 +140,7 @@ export async function parsePage(
   ctx: CrawlContext,
   page: CrawlPageResult,
   opts: FetchPageOptions,
-): Promise<FetchedPage["parsed"]> {
+): FetchedPage["parsed"] {
   const { jobId, abortSignal, runProxy } = ctx;
   if (
     opts.skipParse ||
@@ -150,16 +168,20 @@ async function archivePage(
 ) {
   const { abortSignal, runProxy } = ctx;
   return await execa({
-    input: html,
+    // The serialized DOM is UTF-8 but may still carry the original page's
+    // <meta charset> (e.g. shift_jis), which monolith would decode it with.
+    // A BOM takes precedence over <meta>, and monolith then updates the
+    // declaration to match.
+    input: "\uFEFF" + html,
     cancelSignal: abortSignal,
     // Report failures through the result instead of throwing, so that the
     // caller can handle them and clean up the temp file.
     reject: false,
-    env: {
+    ...subprocessEnv({
       https_proxy: runProxy.httpsProxy,
       http_proxy: runProxy.httpProxy,
       no_proxy: runProxy.noProxy?.join(","),
-    },
+    }),
   })("monolith", [
     "-",
     "-Ije",
@@ -290,7 +312,10 @@ const getContentTypeAndMetadata = traced(
     // that would regress the asset-vs-webpage routing decision.
     const metadata = (async () => {
       try {
-        const htmlContent = await response.text();
+        const htmlContent = decodeHtml(
+          new Uint8Array(await response.arrayBuffer()),
+          rawContentType,
+        );
         const { metadata: parsedMetadata } = await runParseSubprocess(
           htmlContent,
           response.url,
@@ -360,22 +385,35 @@ export const crawlPage = traced(
     }
 
     const proxyConfig = getPlaywrightProxyConfig(runProxy);
-    const userAgent = await getBrowserUserAgent(browser);
     const isRunningInProxyContext =
       proxyConfig !== undefined &&
       !matchesNoProxy(url, proxyConfig.bypass?.split(",") ?? []);
-    const context = await browser.newContext({
-      viewport: { width: 1440, height: 900 },
-      userAgent,
-      // A UTC browser behind a proxy that geolocates elsewhere is a
-      // strong bot signal; this should match the proxy's location.
-      timezoneId: serverConfig.crawler.browserTimezone,
-      proxy: proxyConfig,
-      serviceWorkers: "block",
-    });
+    let context: BrowserContext;
+    try {
+      const userAgent = await getBrowserUserAgent(browser);
+      context = await browser.newContext({
+        viewport: { width: 1440, height: 900 },
+        userAgent,
+        // A UTC browser behind a proxy that geolocates elsewhere is a
+        // strong bot signal; this should match the proxy's location.
+        timezoneId: serverConfig.crawler.browserTimezone,
+        proxy: proxyConfig,
+        serviceWorkers: "block",
+      });
+    } catch (e) {
+      // closePageAndContext would close an on-demand browser, but it's never
+      // reached without a context.
+      if (serverConfig.crawler.browserConnectOnDemand) {
+        await browser.close().catch((closeError: unknown) => {
+          log.warn(`browser.close() failed: ${closeError}`);
+        });
+      }
+      throw e;
+    }
 
     trackContext(jobId, context);
     let page: Page | undefined;
+    let cleanupAbortListener: (() => void) | undefined;
     try {
       const globalCookies = getGlobalCookies();
       if (globalCookies.length > 0) {
@@ -385,6 +423,7 @@ export const crawlPage = traced(
 
       const setup = await setupPage(ctx, context, proxyConfig);
       page = setup.page;
+      cleanupAbortListener = setup.cleanupAbortListener;
 
       // page is guaranteed to be assigned here; alias to a const for
       // TypeScript narrowing so the rest of the try block sees `Page`.
@@ -441,9 +480,8 @@ export const crawlPage = traced(
       );
 
       await waitForPageLoadAndAutoconsent(
-        activePage,
         pageLoad,
-        setup.autoconsentEnabled,
+        setup.autoconsent,
         abortSignal,
       );
       abortSignal.throwIfAborted();
@@ -473,6 +511,7 @@ export const crawlPage = traced(
         url: activePage.url(),
       };
     } finally {
+      cleanupAbortListener?.();
       await closePageAndContext(ctx, page, context, browser);
     }
   },
@@ -595,7 +634,11 @@ async function setupPage(
   ctx: CrawlContext,
   context: BrowserContext,
   proxyConfig: BrowserContextOptions["proxy"],
-): Promise<{ page: Page; autoconsentEnabled: boolean }> {
+): Promise<{
+  page: Page;
+  autoconsent: AutoconsentState | undefined;
+  cleanupAbortListener: () => void;
+}> {
   const { jobId, abortSignal, log } = ctx;
   // Create a new page in the context
   const nextPage = await context.newPage();
@@ -664,24 +707,27 @@ async function setupPage(
   // Install autoconsent AFTER the redirect guard and SSRF request router
   // are in place (conservative ordering; it injects scripts). No-op unless
   // enabled and the bundle loaded.
-  const autoconsentEnabled = await installAutoconsent(nextPage, jobId);
+  const autoconsent = await installAutoconsent(nextPage, cdpSession, jobId);
 
   // On abort, immediately stop intercepting requests so that
   // in-flight route handlers don't block page/context closure.
-  abortSignal.addEventListener(
-    "abort",
-    () => {
-      cdpSession?.detach().catch(() => {
-        // Ignore errors — the session may already be detached.
-      });
-      nextPage.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {
-        // Ignore errors — the page may already be closed.
-      });
-    },
-    { once: true },
-  );
+  const onAbort = () => {
+    cdpSession?.detach().catch(() => {
+      // Ignore errors — the session may already be detached.
+    });
+    nextPage.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {
+      // Ignore errors — the page may already be closed.
+    });
+  };
+  abortSignal.addEventListener("abort", onAbort, { once: true });
 
-  return { page: nextPage, autoconsentEnabled };
+  return {
+    page: nextPage,
+    autoconsent,
+    cleanupAbortListener: () => {
+      abortSignal.removeEventListener("abort", onAbort);
+    },
+  };
 }
 
 /**
@@ -854,6 +900,7 @@ const browserlessCrawlPage = traced(
       url,
       {
         signal: AbortSignal.any([AbortSignal.timeout(5000), abortSignal]),
+        size: serverConfig.maxAssetSizeMb * 1024 * 1024,
       },
       runProxy,
     );
@@ -861,7 +908,10 @@ const browserlessCrawlPage = traced(
       `Successfully fetched the content of "${truncateUrl(url)}". Status: ${response.status}, Size: ${response.size}`,
     );
     return {
-      htmlContent: await response.text(),
+      htmlContent: decodeHtml(
+        new Uint8Array(await response.arrayBuffer()),
+        response.headers.get("content-type"),
+      ),
       statusCode: response.status,
       screenshot: undefined,
       pdf: undefined,

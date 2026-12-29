@@ -1,7 +1,8 @@
 import { Stack } from "expo-router/stack";
 import { router } from "expo-router";
+import { horizontalSafeAreaLayout } from "@/components/navigation/screen-layout";
 import { HeaderTextButton } from "@/components/ui/SheetHeader";
-import { useTranslation } from "@/lib/i18n/hooks";
+import { useSharedTranslation, useTranslation } from "@/lib/i18n/hooks";
 import { useColorScheme } from "@/lib/useColorScheme";
 
 /**
@@ -11,9 +12,11 @@ import { useColorScheme } from "@/lib/useColorScheme";
 export default function SettingsLayout() {
   const { colors } = useColorScheme();
   const { t } = useTranslation();
+  const { t: tShared } = useSharedTranslation();
 
   return (
     <Stack
+      screenLayout={horizontalSafeAreaLayout()}
       screenOptions={({ navigation, route }) => ({
         contentStyle: { backgroundColor: colors.sheet },
         headerStyle: { backgroundColor: colors.sheet },
@@ -37,6 +40,10 @@ export default function SettingsLayout() {
       })}
     >
       <Stack.Screen name="index" options={{ title: t("headers.settings") }} />
+      <Stack.Screen
+        name="profile"
+        options={{ title: tShared("settings.info.user_info") }}
+      />
       <Stack.Screen
         name="language"
         options={{ title: t("settings.language") }}
@@ -72,6 +79,27 @@ export default function SettingsLayout() {
         options={{ title: t("settings.subscription") }}
       />
       <Stack.Screen name="usage" options={{ title: t("headers.statistics") }} />
+      <Stack.Screen name="ai" options={{ title: t("headers.ai_settings") }} />
+      <Stack.Screen
+        name="ai-tag-style"
+        options={{ title: t("headers.tag_style") }}
+      />
+      <Stack.Screen
+        name="ai-curated-tags"
+        options={{ title: t("headers.curated_tags") }}
+      />
+      <Stack.Screen
+        name="ai-rules"
+        options={{ title: t("headers.tagging_rules") }}
+      />
+      <Stack.Screen name="ai-rule" />
+      <Stack.Screen name="feeds" options={{ title: t("headers.rss_feeds") }} />
+      <Stack.Screen name="feed" options={{ title: "" }} />
+      <Stack.Screen name="feed-editor" options={{ title: "" }} />
+      <Stack.Screen
+        name="share-sheet"
+        options={{ title: t("share_sheet.title") }}
+      />
       <Stack.Screen
         name="toolbar-settings"
         options={{ title: t("headers.reader_toolbar") }}

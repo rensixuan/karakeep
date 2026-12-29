@@ -1,0 +1,20 @@
+import type { SiteAdapter } from "../types";
+
+const REDDIT_HOST_PATTERN = /(?:^|\.)reddit\.[^.]+$/i;
+
+export const reddit: SiteAdapter = {
+  id: "reddit",
+  matches: (hostname) => REDDIT_HOST_PATTERN.test(hostname),
+
+  metadata: async () => (await import("./metadata")).redditMetadataRules,
+
+  provideContent: async (url) => {
+    const { getRedditPostContent } = await import("./metadata");
+    return await getRedditPostContent(url);
+  },
+
+  humanOnlyInterstitials: {
+    titles: ["reddit - prove your humanity"],
+    bodyMarkers: ["log in to use old reddit"],
+  },
+};

@@ -8,7 +8,7 @@ import { useCommonActions, useTranslation } from "@/lib/i18n/hooks";
 import QueryPageState from "@/components/QueryPageState";
 import FullPageSpinner from "@/components/ui/FullPageSpinner";
 import { useToast } from "@/components/ui/Toast";
-import { useArchiveFilter } from "@/lib/hooks";
+import { useShowArchived } from "@/lib/hooks";
 import {
   setListKeptOffline,
   useOfflineDownloadPrefs,
@@ -22,6 +22,7 @@ import { MenuView } from "@react-native-menu/menu";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ellipsis, FolderOpen, ListFilter } from "lucide-react-native";
 
+import { BookmarkListContextProvider } from "@karakeep/shared-react/hooks/bookmark-list-context";
 import { useDeleteBookmarkList } from "@karakeep/shared-react/hooks/lists";
 import { useTRPC } from "@karakeep/shared-react/trpc";
 import { ZBookmarkList } from "@karakeep/shared/types/lists";
@@ -38,7 +39,11 @@ export default function ListView() {
     error,
     refetch,
   } = useQuery(api.lists.get.queryOptions({ listId: slug }));
-  const { archived, isLoading: isSettingsLoading } = useArchiveFilter();
+  const {
+    archived,
+    isLoading: isSettingsLoading,
+    ...archivedToggle
+  } = useShowArchived(list?.query);
 
   return (
     <>
@@ -52,8 +57,10 @@ export default function ListView() {
               listId={slug}
               name={list?.name}
               canAdd={canAddBookmarks(list)}
+              canMerge={list?.type === "manual" && list.userRole === "owner"}
               role={list?.userRole ?? "viewer"}
               isLoaded={!!list}
+              archivedToggle={archivedToggle}
             />
           ),
         }}
@@ -61,37 +68,40 @@ export default function ListView() {
       {!list ? (
         <QueryPageState error={error} onRetry={() => refetch()} />
       ) : !isSettingsLoading ? (
-        <UpdatingBookmarkList
-          query={{
-            listId: list.id,
-            archived,
-          }}
-          emptyState={
-            list.type === "smart"
-              ? {
-                  icon: ListFilter,
-                  title: t("lists.smart_empty_title"),
-                  subtitle: t("lists.smart_empty_subtitle", {
-                    query: list.query,
-                  }),
-                  ...(list.userRole === "owner" && {
-                    actionLabel: t("lists.edit_search"),
-                    onAction: () =>
-                      router.push(`/dashboard/lists/${list.id}/edit`),
-                  }),
-                }
-              : {
-                  icon: FolderOpen,
-                  title: t("lists.empty_title"),
-                  subtitle: t("lists.empty_subtitle"),
-                  ...(canAddBookmarks(list) && {
-                    actionLabel: t("lists.add_bookmarks"),
-                    onAction: () =>
-                      router.push(`/dashboard/lists/${list.id}/add`),
-                  }),
-                }
-          }
-        />
+        // Lets the cards offer to take a bookmark out of this list
+        <BookmarkListContextProvider list={list}>
+          <UpdatingBookmarkList
+            query={{
+              listId: list.id,
+              archived,
+            }}
+            emptyState={
+              list.type === "smart"
+                ? {
+                    icon: ListFilter,
+                    title: t("lists.smart_empty_title"),
+                    subtitle: t("lists.smart_empty_subtitle", {
+                      query: list.query,
+                    }),
+                    ...(list.userRole === "owner" && {
+                      actionLabel: t("lists.edit_search"),
+                      onAction: () =>
+                        router.push(`/dashboard/lists/${list.id}/edit`),
+                    }),
+                  }
+                : {
+                    icon: FolderOpen,
+                    title: t("lists.empty_title"),
+                    subtitle: t("lists.empty_subtitle"),
+                    ...(canAddBookmarks(list) && {
+                      actionLabel: t("lists.add_bookmarks"),
+                      onAction: () =>
+                        router.push(`/dashboard/lists/${list.id}/add`),
+                    }),
+                  }
+            }
+          />
+        </BookmarkListContextProvider>
       ) : (
         <FullPageSpinner />
       )}
@@ -119,21 +129,29 @@ function ListActionsMenu({
   listId,
   name,
   canAdd,
+  canMerge,
   role,
   isLoaded,
+  archivedToggle,
 }: {
   listId: string;
   name?: string;
   canAdd: boolean;
+  canMerge: boolean;
   role: ZBookmarkList["userRole"];
   isLoaded: boolean;
+  archivedToggle: Parameters<typeof useBookmarkListLayoutMenu>[0];
 }) {
   const api = useTRPC();
   const { colors } = useColorScheme();
   const { t } = useTranslation();
   const actions = useCommonActions();
   const { menuIconColor, destructiveMenuIconColor } = useMenuIconColors();
-  const { layoutActions, handleLayoutAction } = useBookmarkListLayoutMenu();
+  const { layoutActions, handleLayoutAction } = useBookmarkListLayoutMenu(
+    archivedToggle,
+    // Everything here belongs to someone else otherwise.
+    { canSelect: role === "owner" || role === "editor" },
+  );
   const { settings } = useAppSettings();
   const { toast } = useToast();
   const offlineScope = getOfflineLibraryScope(settings);
@@ -249,6 +267,13 @@ function ListActionsMenu({
             image: Platform.select({ ios: "person.2" }),
             imageColor: Platform.select({ ios: menuIconColor }),
           },
+          {
+            id: "merge",
+            title: t("lists.merge_list"),
+            attributes: { hidden: !canMerge },
+            image: Platform.select({ ios: "arrow.triangle.merge" }),
+            imageColor: Platform.select({ ios: menuIconColor }),
+          },
         ]),
         // The menu library drops a third level of nesting, so these submenus
         // can't sit in an inline group. Group their neighbours instead.
@@ -305,6 +330,8 @@ function ListActionsMenu({
           handleLeave();
         } else if (nativeEvent.event === "sharing") {
           router.push(`/dashboard/lists/${listId}/sharing`);
+        } else if (nativeEvent.event === "merge") {
+          router.push(`/dashboard/lists/${listId}/merge`);
         } else if (nativeEvent.event === "edit") {
           handleEdit();
         }

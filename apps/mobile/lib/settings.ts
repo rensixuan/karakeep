@@ -16,6 +16,7 @@ const zToolbarActionId = z.enum([
   "browser",
   "offline",
   "share",
+  "recrawl",
   "delete",
 ]);
 
@@ -33,6 +34,7 @@ export const DEFAULT_OVERFLOW_ACTIONS: ToolbarActionId[] = [
   "info",
   "offline",
   "browser",
+  "recrawl",
   "delete",
 ];
 
@@ -49,8 +51,14 @@ const zSettingsSchema = z.object({
     .default("reader"),
   bookmarkLayout: z.enum(["card", "list"]).optional().default("list"),
   bookmarkSortOrder: z.enum(["asc", "desc"]).optional().default("desc"),
+  tagSortOrder: z.enum(["usage", "name"]).optional().default("usage"),
   showNotes: z.boolean().optional().default(false),
   keepScreenOnWhileReading: z.boolean().optional().default(false),
+  // Wide iOS windows show a sidebar instead of the tab bar unless this is off.
+  showSidebar: z.boolean().optional().default(true),
+  // Set once people have saved through the share sheet, or have seen or
+  // dismissed the tip that shows them how.
+  shareSheetTipSeen: z.boolean().optional().default(false),
   customHeaders: z.record(z.string(), z.string()).optional().default({}),
   // Reader settings (local device overrides)
   readerFontSize: z.number().int().min(12).max(24).optional(),
@@ -86,8 +94,11 @@ const useSettings = create<AppSettingsState>((set, get) => ({
       defaultBookmarkView: "reader",
       bookmarkLayout: "list",
       bookmarkSortOrder: "desc",
+      tagSortOrder: "usage",
       showNotes: false,
       keepScreenOnWhileReading: false,
+      showSidebar: true,
+      shareSheetTipSeen: false,
       customHeaders: {},
       toolbarActions: DEFAULT_TOOLBAR_ACTIONS,
       overflowActions: DEFAULT_OVERFLOW_ACTIONS,

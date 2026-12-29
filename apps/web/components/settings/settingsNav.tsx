@@ -2,6 +2,7 @@ import type { TFunction } from "i18next";
 import {
   ArrowDownUp,
   BarChart3,
+  Blocks,
   BookOpen,
   CreditCard,
   DatabaseBackup,
@@ -124,6 +125,15 @@ export function settingsNavGroups(t: TFunction): SectionNavGroup[] {
           icon: <KeyRound className="size-4" />,
           path: "/settings/api-keys",
         },
+        ...(serverConfig.auth.mcp.enabled
+          ? [
+              {
+                name: t("settings.connected_apps.connected_apps"),
+                icon: <Blocks className="size-4" />,
+                path: "/settings/connected-apps",
+              },
+            ]
+          : []),
       ],
     },
   ];

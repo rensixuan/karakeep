@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo } from "react";
 import Link from "next/link";
+import { BREAKPOINTS } from "@/lib/breakpoints";
 import BookmarkFormattedCreatedAt from "@/components/dashboard/bookmarks/BookmarkFormattedCreatedAt";
 import { BookmarkMarkdownComponent } from "@/components/dashboard/bookmarks/BookmarkMarkdownComponent";
 import CardImage from "@/components/dashboard/bookmarks/CardImage";
@@ -31,12 +32,10 @@ import {
 } from "@/components/ui/tooltip";
 import { useTranslation } from "@/lib/i18n/client";
 import { cn } from "@/lib/utils";
-import tailwindConfig from "@/tailwind.config";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Expand, FileIcon, ImageIcon } from "lucide-react";
 import { useInView } from "react-intersection-observer";
 import Masonry from "react-masonry-css";
-import resolveConfig from "tailwindcss/resolveConfig";
 
 import { useTRPC } from "@karakeep/shared-react/trpc";
 import {
@@ -63,7 +62,7 @@ function PublicCardImage({ href, src }: { href: string; src: string }) {
       // The title right below goes to the same place
       tabIndex={-1}
       aria-hidden
-      className="relative block h-40 w-full shrink-0 overflow-hidden"
+      className="relative block h-40 w-full shrink-0 overflow-hidden sm:h-[clamp(7rem,50cqw,14rem)]"
     >
       <CardImage
         src={src}
@@ -207,14 +206,12 @@ function BookmarkCard({ bookmark }: { bookmark: ZPublicBookmark }) {
 }
 
 function getBreakpointConfig() {
-  const fullConfig = resolveConfig(tailwindConfig);
-
   const breakpointColumnsObj: { [key: number]: number; default: number } = {
     default: 3,
   };
-  breakpointColumnsObj[parseInt(fullConfig.theme.screens.lg)] = 2;
-  breakpointColumnsObj[parseInt(fullConfig.theme.screens.md)] = 1;
-  breakpointColumnsObj[parseInt(fullConfig.theme.screens.sm)] = 1;
+  breakpointColumnsObj[BREAKPOINTS.lg] = 2;
+  breakpointColumnsObj[BREAKPOINTS.md] = 1;
+  breakpointColumnsObj[BREAKPOINTS.sm] = 1;
   return breakpointColumnsObj;
 }
 
@@ -268,7 +265,7 @@ export default function PublicBookmarkGrid({
     <>
       <Masonry
         className="-ml-4 flex w-auto"
-        columnClassName="pl-4"
+        columnClassName="pl-4 [container-type:inline-size]"
         breakpointCols={breakpointConfig}
       >
         {bookmarks.map((bookmark) => (

@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "3582abd0-f8c4-486f-9068-908aa1a23572",
+  "id": "43d7a4d1-a7e2-44a0-8059-2bdf13c9a118",
   "prevId": "d02183f9-dc53-4bc5-be51-e42153495c3a",
   "tables": {
     "account": {
@@ -958,79 +958,6 @@
           "tableTo": "bookmarks",
           "columnsFrom": [
             "id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "bookmarkTranslations": {
-      "name": "bookmarkTranslations",
-      "columns": {
-        "bookmarkId": {
-          "name": "bookmarkId",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "userId": {
-          "name": "userId",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "version": {
-          "name": "version",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "generation": {
-          "name": "generation",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "translations": {
-          "name": "translations",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "bookmarkTranslations_bookmarkId_bookmarks_id_fk": {
-          "name": "bookmarkTranslations_bookmarkId_bookmarks_id_fk",
-          "tableFrom": "bookmarkTranslations",
-          "tableTo": "bookmarks",
-          "columnsFrom": [
-            "bookmarkId"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "bookmarkTranslations_userId_user_id_fk": {
-          "name": "bookmarkTranslations_userId_user_id_fk",
-          "tableFrom": "bookmarkTranslations",
-          "tableTo": "user",
-          "columnsFrom": [
-            "userId"
           ],
           "columnsTo": [
             "id"
@@ -2080,11 +2007,12 @@
         }
       },
       "indexes": {
-        "importStaging_session_status_idx": {
-          "name": "importStaging_session_status_idx",
+        "importStaging_session_status_createdAt_idx": {
+          "name": "importStaging_session_status_createdAt_idx",
           "columns": [
             "importSessionId",
-            "status"
+            "status",
+            "createdAt"
           ],
           "isUnique": false
         },
@@ -3441,72 +3369,6 @@
         "userReadingProgress_userId_user_id_fk": {
           "name": "userReadingProgress_userId_user_id_fk",
           "tableFrom": "userReadingProgress",
-          "tableTo": "user",
-          "columnsFrom": [
-            "userId"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "userTranslationSettings": {
-      "name": "userTranslationSettings",
-      "columns": {
-        "userId": {
-          "name": "userId",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "model": {
-          "name": "model",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "ciphertext": {
-          "name": "ciphertext",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "nonce": {
-          "name": "nonce",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "authTag": {
-          "name": "authTag",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "encryptionVersion": {
-          "name": "encryptionVersion",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "userTranslationSettings_userId_user_id_fk": {
-          "name": "userTranslationSettings_userId_user_id_fk",
-          "tableFrom": "userTranslationSettings",
           "tableTo": "user",
           "columnsFrom": [
             "userId"

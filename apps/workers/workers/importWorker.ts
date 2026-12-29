@@ -29,6 +29,7 @@ import { ImportSessionsService } from "@karakeep/trpc/models/importSessions.serv
 
 import { registry } from "../metrics";
 import { buildImpersonatingTRPCClient } from "../trpc";
+import { selectNextImportBatch } from "./importBatchSelection";
 
 // Prometheus metrics
 const importStagingProcessedCounter = new Counter({
@@ -200,7 +201,7 @@ export class ImportWorker {
 
     // 2. Get candidate IDs with fair scheduling across users
     const batchLimit = Math.min(this.batchSize, availableCapacity);
-    const candidateIds = await this.getNextBatchFairly(batchLimit);
+    const candidateIds = await selectNextImportBatch(db, batchLimit);
 
     if (candidateIds.length === 0) return 0;
 
@@ -237,9 +238,21 @@ export class ImportWorker {
         ),
       );
 
-    // 5. Process in parallel
+    // 5. Process in parallel, except for a session's items with the same URL.
+    // createBookmark only finds duplicates that are already saved, so those go
+    // one after the other.
+    const lastByUrl = new Map<string, Promise<string>>();
     const results = await Promise.allSettled(
-      batch.map((staged) => this.processOneBookmark(staged)),
+      batch.map((staged) => {
+        const process = () => this.processOneBookmark(staged);
+        if (!staged.url) {
+          return process();
+        }
+        const key = `${staged.importSessionId}:${staged.url}`;
+        const result = lastByUrl.get(key)?.then(process, process) ?? process();
+        lastByUrl.set(key, result);
+        return result;
+      }),
     );
 
     const outcomes: Record<string, number> = {};
@@ -319,32 +332,6 @@ export class ImportWorker {
         ),
       );
     return res[0]?.count ?? 0;
-  }
-
-  private async getNextBatchFairly(limit: number): Promise<string[]> {
-    // Query pending item IDs from active sessions, ordered by:
-    // 1. User's last-served timestamp (fairness)
-    // 2. Staging item creation time (FIFO within user)
-    // Returns only IDs - actual rows will be fetched atomically during claim
-    const results = await db
-      .select({
-        id: importStagingBookmarks.id,
-      })
-      .from(importStagingBookmarks)
-      .innerJoin(
-        importSessions,
-        eq(importStagingBookmarks.importSessionId, importSessions.id),
-      )
-      .where(
-        and(
-          eq(importStagingBookmarks.status, "pending"),
-          inArray(importSessions.status, ["pending", "running"]),
-        ),
-      )
-      .orderBy(importSessions.lastProcessedAt, importStagingBookmarks.createdAt)
-      .limit(limit);
-
-    return results.map((r) => r.id);
   }
 
   private async attachBookmarkToLists(

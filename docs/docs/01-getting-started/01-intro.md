@@ -1,16 +1,20 @@
 ---
 slug: /
+description: Karakeep is an open source, self-hostable app for bookmarking links, notes, images, and PDFs, with AI tagging and full-text search. See what it can do.
 ---
 
 # Introduction
 
 Karakeep (previously Hoarder) is an open source "Bookmark Everything" app that uses AI for automatically tagging the content you throw at it. The app is built with self-hosting as a first class citizen.
 
+You can self-host Karakeep for free, or use [Karakeep Cloud](https://cloud.karakeep.com), the managed version run by the Karakeep team. Karakeep is licensed under AGPL-3.0.
+
 ![Screenshot](https://raw.githubusercontent.com/karakeep-app/karakeep/main/screenshots/homepage.png)
 
 
 ## Features
 
+- Bookmark links, take simple notes and store images and pdfs.
 - Automatic fetching for link titles, descriptions and images.
 - Sort your bookmarks into lists.
 - Collaborate with others on the same list.

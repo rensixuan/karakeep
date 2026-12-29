@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Laptop, LogOut, Moon, Sun, SunMoon } from "lucide-react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router";
 
 import { PopupHeader } from "./components/PopupHeader";
 import { Button } from "./components/ui/button";
@@ -166,14 +166,7 @@ export default function OptionsPage() {
           />
         </SettingsRow>
         <SettingsRow
-          label={
-            <span className="flex items-center gap-2">
-              Client-side crawling
-              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
-                Experimental
-              </span>
-            </span>
-          }
+          label="Client-side crawling"
           description="Capture the page in your browser, exactly as you see it. Slower, and needs permission to read pages you save."
         >
           <Switch

@@ -33,6 +33,9 @@ let backupSchedulingWorker:
 let feedRefreshingWorker:
   | typeof import("./workers/feedWorker").FeedRefreshingWorker
   | undefined;
+let referralRewardWorker:
+  | typeof import("./workers/referralWorker").ReferralRewardWorker
+  | undefined;
 
 const workerBuilders = {
   crawler: async () => {
@@ -109,7 +112,7 @@ async function buildImportWorker() {
   return new ImportWorker();
 }
 
-type WorkerName = keyof typeof workerBuilders | "import";
+type WorkerName = keyof typeof workerBuilders | "import" | "referral";
 const enabledWorkers = new Set(serverConfig.workers.enabledWorkers);
 const disabledWorkers = new Set(serverConfig.workers.disabledWorkers);
 
@@ -124,37 +127,36 @@ function isWorkerEnabled(name: WorkerName) {
 }
 
 /**
- * Runs the worker as a stateless remote crawler (CRAWLER_REMOTE_SERVER_ENABLED):
- * no queues, database or asset store, just the crawler's HTTP API that other
- * crawler workers (configured with CRAWLER_REMOTE_URL) talk to.
+ * Runs the worker as a stateless remote sandbox (SANDBOX_REMOTE_SERVER_ENABLED):
+ * no queues, database or asset store, just the HTTP API that other workers
+ * (configured with SANDBOX_REMOTE_URL) hand their untrusted work to: the
+ * crawling, the video downloads, the asset preprocessing and the feed fetching.
  */
-async function runAsRemoteCrawler(token: string) {
+async function runAsSandbox(token: string) {
   const { localCrawler } = await import("./workers/crawler/localCrawler");
-  const { buildRemoteCrawlerRoutes } =
-    await import("./workers/crawler/remoteCrawlerServer");
-  const { REMOTE_CRAWLER_BASE_PATH } =
-    await import("./workers/crawler/protocol");
+  const { buildSandboxRoutes } = await import("./workers/sandbox/server");
+  const { SANDBOX_BASE_PATH } = await import("./workers/sandbox/protocol");
 
   await initTracing("workers");
   await initEventLogger("workers");
   logger.info(`Workers version: ${serverConfig.serverVersion ?? "not set"}`);
-  logger.info("Starting as a stateless remote crawler ...");
+  logger.info("Starting as a stateless remote sandbox ...");
   await localCrawler.init();
 
   const httpServer = buildServer({
-    [REMOTE_CRAWLER_BASE_PATH]: buildRemoteCrawlerRoutes(token),
+    [SANDBOX_BASE_PATH]: buildSandboxRoutes(token),
   });
 
   let exitCode = 0;
   await Promise.race([
     httpServer.serve().catch((err: unknown) => {
       exitCode = 1;
-      logger.error(`The remote crawler server failed, shutting down: ${err}`);
+      logger.error(`The remote sandbox server failed, shutting down: ${err}`);
     }),
     shutdownPromise,
   ]);
 
-  logger.info("Shutting down the remote crawler ...");
+  logger.info("Shutting down the remote sandbox ...");
   await httpServer.stop();
   await shutdownEventLogger();
   await shutdownTracing();
@@ -162,9 +164,9 @@ async function runAsRemoteCrawler(token: string) {
 }
 
 async function main() {
-  const { serverEnabled, token } = serverConfig.crawler.remote;
+  const { serverEnabled, token } = serverConfig.sandbox;
   if (serverEnabled && token) {
-    return runAsRemoteCrawler(token);
+    return runAsSandbox(token);
   }
 
   await loadAllPlugins();
@@ -192,6 +194,12 @@ async function main() {
 
   if (workers.some((w) => w.name === "backup")) {
     backupSchedulingWorker?.start();
+  }
+
+  if (serverConfig.referrals.enabled && isWorkerEnabled("referral")) {
+    const { ReferralRewardWorker } = await import("./workers/referralWorker");
+    referralRewardWorker = ReferralRewardWorker;
+    referralRewardWorker.start();
   }
 
   // Start import polling worker
@@ -225,6 +233,7 @@ async function main() {
   if (workers.some((w) => w.name === "backup")) {
     backupSchedulingWorker?.stop();
   }
+  referralRewardWorker?.stop();
   if (importWorker) {
     importWorker.stop();
   }

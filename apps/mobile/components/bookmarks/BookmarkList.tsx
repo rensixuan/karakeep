@@ -6,13 +6,17 @@ import {
   Platform,
   View,
 } from "react-native";
-import Animated from "react-native-reanimated";
+import {
+  FlatList as GestureFlatList,
+  RefreshControl,
+} from "react-native-gesture-handler";
 import EmptyState from "@/components/ui/EmptyState";
+import { stopSelecting, useIsSelecting } from "@/lib/bulkSelection";
 import { useTranslation } from "@/lib/i18n/hooks";
 import { getGridColumns, useContainerWidth } from "@/lib/responsive";
 import useAppSettings from "@/lib/settings";
 import { useMutationState } from "@tanstack/react-query";
-import { useScrollToTop } from "expo-router";
+import { useRoute, useScrollToTop } from "expo-router";
 import { HeaderHeightContext } from "expo-router/react-navigation";
 import type { LucideIcon } from "lucide-react-native";
 import { Bookmark } from "lucide-react-native";
@@ -21,11 +25,15 @@ import type { ZBookmark } from "@karakeep/shared/types/bookmarks";
 import { useTRPC } from "@karakeep/shared-react/trpc";
 
 import BookmarkCard from "./BookmarkCard";
+import BulkActionBar from "./BulkActionBar";
 
 const HORIZONTAL_MARGIN = 16;
 const GAP = 10;
 // Leaves the last card's actions clear of the Android add button.
 const BOTTOM_PADDING = Platform.OS === "android" ? 96 : 24;
+// And of the bulk action bar.
+const SELECTING_BOTTOM_PADDING = 170;
+const NO_SCROLL_TARGET = { current: null };
 
 export interface BookmarkListEmptyState {
   icon?: LucideIcon;
@@ -56,7 +64,10 @@ export default function BookmarkList({
 }) {
   const flatListRef = useRef<FlatList<ZBookmark>>(null);
   const { t } = useTranslation();
-  useScrollToTop(flatListRef);
+  // On iOS, native tabs already scroll to the inset-adjusted top on re-tap, and
+  // the hook would then scroll to 0, hiding the first card under the header. On
+  // Android the native re-tap doesn't find this list, so the hook does it.
+  useScrollToTop(Platform.OS === "android" ? flatListRef : NO_SCROLL_TARGET);
   const { settings } = useAppSettings();
   // A bookmark saved from this device lands at the top (re-saving an existing
   // link bumps it there too), which may be out of sight, leaving people to
@@ -88,6 +99,9 @@ export default function BookmarkList({
       });
     }
   }, [saveIds]);
+  const { key: screen } = useRoute();
+  const isSelecting = useIsSelecting();
+  useEffect(() => () => stopSelecting(screen), [screen]);
   const { width: containerWidth, onLayout } = useContainerWidth();
   const { numColumns, columnWidth } = getGridColumns({
     containerWidth,
@@ -98,7 +112,10 @@ export default function BookmarkList({
 
   return (
     <View className="flex-1" onLayout={onLayout}>
-      <Animated.FlatList
+      {/* A gesture-handler list, so a scroll cancels the cards' swipe gesture.
+          Gesture-handler 3 no longer does that for a plain FlatList on Android,
+          and swipes kept taking over scrolls. */}
+      <GestureFlatList
         ref={flatListRef}
         // FlatList doesn't support changing numColumns on the fly.
         key={numColumns}
@@ -111,7 +128,9 @@ export default function BookmarkList({
         contentContainerStyle={{
           gap: GAP,
           marginHorizontal: HORIZONTAL_MARGIN,
-          paddingBottom: BOTTOM_PADDING,
+          paddingBottom: isSelecting
+            ? SELECTING_BOTTOM_PADDING
+            : BOTTOM_PADDING,
         }}
         renderItem={(b) =>
           numColumns > 1 ? (
@@ -132,8 +151,9 @@ export default function BookmarkList({
           />
         }
         data={bookmarks}
-        refreshing={isRefreshing}
-        onRefresh={onRefresh}
+        refreshControl={
+          <RefreshControl refreshing={isRefreshing} onRefresh={onRefresh} />
+        }
         onScrollBeginDrag={Keyboard.dismiss}
         keyExtractor={(b) => b.id}
         onEndReached={fetchNextPage}
@@ -147,6 +167,7 @@ export default function BookmarkList({
           )
         }
       />
+      {isSelecting && <BulkActionBar bookmarks={bookmarks} />}
     </View>
   );
 }
