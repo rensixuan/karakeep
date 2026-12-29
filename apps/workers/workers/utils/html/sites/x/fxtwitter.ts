@@ -18,7 +18,7 @@ interface FxTwitterFetchResult {
 }
 
 const FXTWITTER_CACHE_TTL_MS = 60 * 1000;
-const FXTWITTER_TIMEOUT_MS = 8 * 1000;
+const FXTWITTER_TIMEOUT_MS = 10 * 1000;
 const FXTWITTER_USER_AGENT = "Karakeep/1.0 (+https://karakeep.app)";
 
 interface CacheEntry {
@@ -110,9 +110,10 @@ async function fetchFxEndpoint(
 }
 
 /**
- * Fetches an X/Twitter status (preferring `/2/thread/{id}` to unroll continuous
- * same-author threads, falling back to `/2/status/{id}`). Cached per subprocess
- * so `metadata()` and `provideContent()` share one upstream request.
+ * Fetches an X/Twitter status (preferring `/2/conversation/{id}` to capture
+ * both ancestor thread posts and downstream author self-replies, falling back
+ * to `/2/thread/{id}` and then `/2/status/{id}`). Cached per subprocess so
+ * `metadata()` and `provideContent()` share one upstream request.
  */
 async function fetchFxTwitterData(url: string): Promise<FxTwitterFetchResult> {
   const apiBaseUrl = getConfiguredApiBaseUrl();
@@ -135,11 +136,17 @@ async function fetchFxTwitterData(url: string): Promise<FxTwitterFetchResult> {
   }
 
   const promise = (async (): Promise<FxTwitterFetchResult> => {
-    const threadUrl = `${apiBaseUrl}/2/thread/${statusId}`;
-    let payload = await fetchFxEndpoint(threadUrl);
-    if (!payload) {
-      const statusUrl = `${apiBaseUrl}/2/status/${statusId}`;
-      payload = await fetchFxEndpoint(statusUrl);
+    const endpoints = [
+      `${apiBaseUrl}/2/conversation/${statusId}`,
+      `${apiBaseUrl}/2/thread/${statusId}`,
+      `${apiBaseUrl}/2/status/${statusId}`,
+    ];
+    let payload: FxApiResponse | null = null;
+    for (const endpoint of endpoints) {
+      payload = await fetchFxEndpoint(endpoint);
+      if (payload) {
+        break;
+      }
     }
     if (!payload) {
       return { fetched: false };
