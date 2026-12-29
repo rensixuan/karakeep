@@ -2,7 +2,7 @@ name: Portable deployment image
 
 on:
   push:
-    branches: [codex/customizations]
+    branches: [main]
   workflow_dispatch:
 
 concurrency:

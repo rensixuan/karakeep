@@ -17,10 +17,13 @@ function bootstrap() {
     throw new Error("Invalid initial administrator credentials");
 
   // Resolve from declared package dependencies, independently of the pnpm layout/version.
+  // Use realpath directly because @karakeep/trpc's exports map rewrites subpath imports to .ts.
   const workerRequire = createRequire("/app/apps/workers/package.json");
   const Database = workerRequire("better-sqlite3");
   const authRequire = createRequire(
-    workerRequire.resolve("@karakeep/trpc/package.json"),
+    fs.realpathSync(
+      "/app/apps/workers/node_modules/@karakeep/trpc/package.json",
+    ),
   );
   const bcrypt = authRequire("bcryptjs");
   const dataDir = process.env.DATA_DIR;

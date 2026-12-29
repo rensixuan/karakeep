@@ -7,7 +7,7 @@
 ## 首次部署
 
 ```sh
-git clone --branch codex/customizations https://github.com/rensixuan/karakeep.git
+git clone --branch main https://github.com/rensixuan/karakeep.git
 cd karakeep
 python3 deploy/deploy.py
 ```
@@ -36,7 +36,7 @@ python3 deploy/deploy.py --url https://reader.example.com --email you@example.co
 
 ## 使用 GitHub 构建的镜像
 
-`Portable deployment image` 工作流在 `codex/customizations` 分支更新后构建 amd64 和 arm64 镜像。每个平台先完成全新安装、账号登录、正文和翻译配置、重复启动与数据持久化测试，通过后才推送 GHCR 并合并多平台镜像。
+`Portable deployment image` 工作流在 `main` 分支更新后构建 amd64 和 arm64 镜像。每个平台先完成全新安装、账号登录、正文和翻译配置、重复启动与数据持久化测试，通过后才推送 GHCR 并合并多平台镜像。
 
 工作流成功后，新机器可以跳过源码构建：
 
